@@ -182,98 +182,142 @@ std::mutex &GetIpcMutex() {
     return mutex;
 }
 
-std::string ProcessIPCSetEvent(IPCMemRecord const &record, std::mutex &mux)
+// 映射地址属于原接收连接；同一派发线程可处理不同设备上的相同地址
+ShareeMemMpType::key_type MakeIpcMappingKey(GMType address)
 {
-    std::string setInfoNameLog = Utility::FormatNameForLog(std::string(record.setInfo.name));
-    std::lock_guard<std::mutex> lk(mux);
-    IPCResponse resp{IPCOperationType::SET_INFO, ResponseStatus::FAIL};
-    auto it = Command::sharedMemInfoMp.find(record.setInfo.name);
-    if (it != Command::sharedMemInfoMp.end()) {
+    return {RuntimeContext::Instance().rootTid_, address};
+}
+
+// 调用者持有注册表锁；返回迭代器供销毁操作在通知完使用方后移除登记
+template <typename Visitor>
+SharedMemInfoMpType::iterator VisitIpcSharees(const char *name, const Visitor &visit)
+{
+    auto &exports = Command::sharedMemInfoMp;
+    auto exported = exports.find(name);
+    if (exported != exports.end()) {
+        for (const auto &sharee : exported->second.second) {
+            visit(sharee.first, sharee.second);
+        }
+    }
+    return exported;
+}
+
+// 调度器据此等待受影响的 Checker，并在销毁操作分发后记录它们的完成通知
+std::vector<Checker *> GetIpcDestroyTargets(const IPCMemoryDestroyInfo &info)
+{
+    std::vector<Checker *> targets;
+    std::lock_guard<std::mutex> lock(GetIpcMutex());
+    VisitIpcSharees(info.name, [&targets](Checker *checker, const ShareeMemInfo &) {
+        targets.push_back(checker);
+    });
+    return targets;
+}
+
+// 登记导出范围，供后续映射使用其逻辑长度
+ResponseStatus RegisterIpcExport(const IPCMemorySetInfo &info)
+{
+    const auto nameForLog = Utility::FormatNameForLog(std::string(info.name));
+    std::lock_guard<std::mutex> lock(GetIpcMutex());
+    const auto inserted = Command::sharedMemInfoMp.insert(
+        {info.name, {SharerMemInfo{info.addr, info.size}, {}}});
+    if (!inserted.second) {
         SAN_WARN_LOG("Error occurs when adding shared memory to container, as its name (%s) has already existed.",
-                     setInfoNameLog.c_str());
-    } else {
-        Command::sharedMemInfoMp.insert(
-            {record.setInfo.name, {SharerMemInfo{record.setInfo.addr, record.setInfo.size}, {}}});
-        resp.status = ResponseStatus::SUCCESS;
-        SAN_INFO_LOG("Adding shared memory to container successfully. name (%s).", setInfoNameLog.c_str());
+            nameForLog.c_str());
+        return ResponseStatus::FAIL;
     }
-    return Serialize(PacketType::IPC_RESPONSE, resp);
+    SAN_INFO_LOG("Adding shared memory to container successfully. name (%s).", nameForLog.c_str());
+    return ResponseStatus::SUCCESS;
 }
 
-// 销毁时向所有映射使用方的 Checker 投递 FREE，实际更新的设备可能不同于发送销毁消息的设备
-std::string ProcessIPCDestroyEvent(IPCMemRecord const &record, std::mutex &mux) {
-    std::lock_guard<std::mutex> lk(mux);
-    IPCResponse resp{IPCOperationType::DESTROY_INFO, ResponseStatus::FAIL};
-    auto it = Command::sharedMemInfoMp.find(record.destroyInfo.name);
-    if (it == Command::sharedMemInfoMp.end()) {
-        std::string destroyInfoNameLog = Utility::FormatNameForLog(std::string(record.destroyInfo.name));
+// 先撤销各使用方在检测器中的合法范围，再移除导出登记
+ResponseStatus DestroyIpcExport(const IPCMemoryDestroyInfo &info)
+{
+    std::lock_guard<std::mutex> lock(GetIpcMutex());
+    auto exported = VisitIpcSharees(info.name, [](Checker *checker, const ShareeMemInfo &mapping) {
+        DispatchIpcMemRecord(*checker, MemOpType::FREE, mapping.addr, 0);
+        SAN_INFO_LOG("Freeing sharee GM: addr:0x%lx.", mapping.addr);
+    });
+    if (exported == Command::sharedMemInfoMp.end()) {
+        const auto nameForLog = Utility::FormatNameForLog(std::string(info.name));
         SAN_WARN_LOG("Error occurs when destroying shared memory, as its name (%s) does not existed.",
-            destroyInfoNameLog.c_str());
-    } else {
-        auto &shareeMemInfoList = it->second.second;
-        for (auto &p : shareeMemInfoList) {
-            Checker *shareeChecker = p.first;
-            auto addr = p.second.addr;
-            DispatchIpcMemRecord(*shareeChecker, MemOpType::FREE, addr, 0);
-            SAN_INFO_LOG("Freeing sharee GM: addr:0x%lx.", addr);
-        }
-        resp.status = ResponseStatus::SUCCESS;
-        Command::sharedMemInfoMp.erase(it);
+            nameForLog.c_str());
+        return ResponseStatus::FAIL;
     }
-    return Serialize(PacketType::IPC_RESPONSE, resp);
+    Command::sharedMemInfoMp.erase(exported);
+    return ResponseStatus::SUCCESS;
 }
 
-// 同一派发线程处理多个设备，显式使用原连接的 Checker，不能再按当前线程查找检测对象
-std::string ProcessIPCMapEvent(IPCMemRecord const &record, Checker &checker, std::mutex &mux) {
-    IPCResponse resp{IPCOperationType::MAP_INFO, ResponseStatus::FAIL};
-    // thread_local 只隔离不同派发线程；rootTid_ 保存原接收线程 ID，用于区分同进程的设备连接
-    auto key = std::make_pair(RuntimeContext::Instance().rootTid_, record.mapInfo.addr);
-    auto it1 = Command::shareeMemInfoMp.find(key);
-    if (it1 != Command::shareeMemInfoMp.end()) {
-        SAN_WARN_LOG("Error occurs when opening shared memory , as its address (0x%lx) has already existed.",
-            record.mapInfo.addr);
-    } else {
-        std::lock_guard<std::mutex> lk(mux);
-        auto it2 = Command::sharedMemInfoMp.find(record.mapInfo.name);
-        if (it2 == Command::sharedMemInfoMp.end()) {
-            std::string mapInfoNameLog = Utility::FormatNameForLog(std::string(record.mapInfo.name));
-            SAN_WARN_LOG(
-                "Error occurs when opening shared memory, as its name (%s) does not existed.", mapInfoNameLog.c_str());
-        } else {
-            GMType size = it2->second.first.size;
-            ShareeMemInfo shareeMemInfo{record.mapInfo.addr, size};
-            it2->second.second.insert({&checker, std::move(shareeMemInfo)});
-            Command::shareeMemInfoMp.insert({key, record.mapInfo.name});
-            DispatchIpcMemRecord(checker, MemOpType::MALLOC, record.mapInfo.addr, size);
-            resp.size = size;
-            resp.status = ResponseStatus::SUCCESS;
-        }
+// 登记导出方与原连接两处索引，并让该连接的 Checker 识别新映射
+ResponseStatus MapIpcExport(const IPCMemoryMapInfo &info, Checker &checker, uint64_t &mappedSize)
+{
+    const auto key = MakeIpcMappingKey(info.addr);
+    auto &mappings = Command::shareeMemInfoMp;
+    if (mappings.find(key) != mappings.end()) {
+        SAN_WARN_LOG("Error occurs when opening shared memory , as its address (0x%lx) has already existed.", info.addr);
+        return ResponseStatus::FAIL;
     }
-    return Serialize(PacketType::IPC_RESPONSE, resp);
+
+    std::lock_guard<std::mutex> lock(GetIpcMutex());
+    auto exported = Command::sharedMemInfoMp.find(info.name);
+    if (exported == Command::sharedMemInfoMp.end()) {
+        const auto nameForLog = Utility::FormatNameForLog(std::string(info.name));
+        SAN_WARN_LOG("Error occurs when opening shared memory, as its name (%s) does not existed.", nameForLog.c_str());
+        return ResponseStatus::FAIL;
+    }
+
+    const auto size = exported->second.first.size;
+    exported->second.second.insert({&checker, ShareeMemInfo{info.addr, size}});
+    mappings.insert({key, info.name});
+    DispatchIpcMemRecord(checker, MemOpType::MALLOC, info.addr, size);
+    mappedSize = size;
+    return ResponseStatus::SUCCESS;
 }
 
-// 通过原连接和地址定位映射，并向该连接的 Checker 投递 FREE，撤销工具记录的合法范围
-std::string ProcessIPCUnmapEvent(IPCMemRecord const &record, Checker &checker, std::mutex &mux) {
-    IPCResponse resp{IPCOperationType::UNMAP_INFO, ResponseStatus::FAIL};
-    auto key = std::make_pair(RuntimeContext::Instance().rootTid_, record.unmapInfo.addr);
-    auto it = Command::shareeMemInfoMp.find(key);
-    if (it == Command::shareeMemInfoMp.end()) {
-        SAN_WARN_LOG("Error occurs when closing shared memory , as its addr (0x%lx) does not exist.",
-            record.unmapInfo.addr);
-    } else {
-        std::lock_guard<std::mutex> lk(mux);
-        auto itShared = Command::sharedMemInfoMp.find(it->second);
-        if (itShared == Command::sharedMemInfoMp.end()) {
-            std::string sharedMemoryLog = Utility::FormatNameForLog(it->second);
-            SAN_INFO_LOG("Shared memory (%s) has already been destroyed.", sharedMemoryLog.c_str());
-        } else {
-            DispatchIpcMemRecord(checker, MemOpType::FREE, record.unmapInfo.addr, 0);
-            itShared->second.second.erase(&checker);
-        }
-        Command::shareeMemInfoMp.erase(it);
-        resp.status = ResponseStatus::SUCCESS;
+// 撤销原连接的映射；导出方已销毁时只清理本连接的索引，避免再次发送 FREE
+ResponseStatus UnmapIpcExport(const IPCMemoryUnmapInfo &info, Checker &checker)
+{
+    auto &mappings = Command::shareeMemInfoMp;
+    auto mapping = mappings.find(MakeIpcMappingKey(info.addr));
+    if (mapping == mappings.end()) {
+        SAN_WARN_LOG("Error occurs when closing shared memory , as its addr (0x%lx) does not exist.", info.addr);
+        return ResponseStatus::FAIL;
     }
-    return Serialize(PacketType::IPC_RESPONSE, resp);
+
+    std::lock_guard<std::mutex> lock(GetIpcMutex());
+    auto exported = Command::sharedMemInfoMp.find(mapping->second);
+    if (exported == Command::sharedMemInfoMp.end()) {
+        const auto nameForLog = Utility::FormatNameForLog(mapping->second);
+        SAN_INFO_LOG("Shared memory (%s) has already been destroyed.", nameForLog.c_str());
+    } else {
+        DispatchIpcMemRecord(checker, MemOpType::FREE, info.addr, 0);
+        exported->second.second.erase(&checker);
+    }
+    mappings.erase(mapping);
+    return ResponseStatus::SUCCESS;
+}
+
+// 已知操作统一填充并编码回复；未知操作仍返回空消息
+std::string BuildIpcReply(const IPCMemRecord &record, Checker &checker)
+{
+    IPCResponse response{record.type, ResponseStatus::FAIL, 0};
+    switch (record.type) {
+        case IPCOperationType::SET_INFO:
+            response.status = RegisterIpcExport(record.setInfo);
+            break;
+        case IPCOperationType::DESTROY_INFO:
+            response.status = DestroyIpcExport(record.destroyInfo);
+            break;
+        case IPCOperationType::MAP_INFO:
+            response.status = MapIpcExport(record.mapInfo, checker, response.size);
+            break;
+        case IPCOperationType::UNMAP_INFO:
+            response.status = UnmapIpcExport(record.unmapInfo, checker);
+            break;
+        default:
+            SAN_WARN_LOG("Unknown IPC memory record type.");
+            return {};
+    }
+    return Serialize(PacketType::IPC_RESPONSE, response);
 }
 
 void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
@@ -430,26 +474,7 @@ namespace Sanitizer {
 void HandleIpcMemRecord(Sanitizer::Checker &checker, Sanitizer::IPCMemRecord const &record, Sanitizer::ThreadManager &,
     Process::MsgRspFunc &msgRspFunc) {
     SAN_INFO_LOG("Processing IpcMemRecord type:%d.", static_cast<int>(record.type));
-    auto &mux = GetIpcMutex();
-
-    std::string result{};
-    switch (record.type) {
-        case IPCOperationType::SET_INFO:
-            result = ProcessIPCSetEvent(record, mux);
-            break;
-        case IPCOperationType::DESTROY_INFO:
-            result = ProcessIPCDestroyEvent(record, mux);
-            break;
-        case IPCOperationType::MAP_INFO:
-            result = ProcessIPCMapEvent(record, checker, mux);
-            break;
-        case IPCOperationType::UNMAP_INFO:
-            result = ProcessIPCUnmapEvent(record, checker, mux);
-            break;
-        default:
-            SAN_WARN_LOG("Unknown IPC memory record type.");
-            break;
-    }
+    auto result = BuildIpcReply(record, checker);
     msgRspFunc(result);
     std::stringstream ss;
     ss << record <<", deviceId:"<<RuntimeContext::Instance().GetDeviceId();
@@ -538,19 +563,7 @@ ProgramStatus Command::Exec(const ParamList &execParams) {
             return job.checker->CaptureMemcheckCompletion();
         },
         [](const OrderedPacketScheduler::Job &job) {
-            // IPC 销毁可能向其它设备投递 FREE，先查询实际受影响的 Checker
-            // 调度器据此等待此前访问这些设备的相关检查，并在分发后保存这些设备的更新完成通知
-            // 此处仅提供目标对象，同 PID 内的依赖等待和完成通知由 ProcessQueue 处理
-            std::vector<Checker *> targets;
-            std::lock_guard<std::mutex> lock(GetIpcMutex());
-            const auto &record = job.packet.GetPayload().ipcMemRecord;
-            auto shared = Command::sharedMemInfoMp.find(record.destroyInfo.name);
-            if (shared != Command::sharedMemInfoMp.end()) {
-                for (const auto &sharee : shared->second.second) {
-                    targets.push_back(sharee.first);
-                }
-            }
-            return targets;
+            return GetIpcDestroyTargets(job.packet.GetPayload().ipcMemRecord.destroyInfo);
         });
 
     // msgSplitFunc完成收包，并提交给scheduler进行排序、依赖识别和按序分发
