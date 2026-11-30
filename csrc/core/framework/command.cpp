@@ -16,6 +16,7 @@
 
 
 #include "command.h"
+#include <cstdio>
 #include <string>
 #include <functional>
 #include <memory>
@@ -568,15 +569,28 @@ ProgramStatus Command::Exec(const ParamList &execParams) {
 
     // msgSplitFunc完成收包，并提交给scheduler进行排序、依赖识别和按序分发
     auto msgSplitFunc = [&threadManager, &scheduler](
-                            pid_t pid, const std::string &manyMsg, Process::MsgRspFunc &msgRspFunc) {
+                            pid_t pid, const std::string &manyMsg, ReceivedFd fd, Process::MsgRspFunc &msgRspFunc) {
         RuntimeContext::Instance().pid_ = pid;
-        Checker &checker = threadManager.GetChecker();
         auto &protocol = threadManager.GetProtocol();
-        protocol.Feed(manyMsg);
+        if (manyMsg.empty()) {
+            if (!protocol.Finish()) {
+                std::fprintf(
+                    stderr, "[mssanitizer] ERROR: Detection incomplete for PID %d: %s\n", pid, protocol.GetError());
+                return false;
+            }
+            return true;
+        }
+        Checker &checker = threadManager.GetChecker();
+        protocol.Feed(manyMsg, std::move(fd));
         while (true) {
             auto packet = protocol.GetPacket();
             if (packet.GetType() == PacketType::INVALID) {
-                return;
+                if (protocol.GetError() != nullptr) {
+                    std::fprintf(
+                        stderr, "[mssanitizer] ERROR: Detection incomplete for PID %d: %s\n", pid, protocol.GetError());
+                    return false;
+                }
+                return true;
             }
             // 提交后接收线程可以继续读 socket 收包
             scheduler.Submit({pid, std::this_thread::get_id(), &checker, std::move(packet), msgRspFunc});

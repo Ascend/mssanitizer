@@ -27,6 +27,7 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/plugin/test_record_loca
   COMPILE_DEFINITIONS "BUILD_DYNAMIC_PROBE")
 
 target_link_libraries(mssanitizer_test gtest_main c_sec stdc++fs dl)
+target_link_options(mssanitizer_test PRIVATE -Wl,--wrap=recvmsg -Wl,--wrap=send)
 
 # 仅布局桥接 TU 使用 common 的 Host 协议；产品目标不引入这组头路径。
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/plugin/peer_host_layout_fixture.cpp" PROPERTIES

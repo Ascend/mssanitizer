@@ -17,6 +17,7 @@
 
 #include "domain_socket.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <iostream>
@@ -180,15 +181,14 @@ pid_t DomainSocketServer::GetClientPid(ClientId id) {
     return id < clientPids_.size() ? clientPids_[id] : -1;
 }
 
-Result DomainSocketServer::Read(ClientId id, std::string &message, size_t maxBytes, size_t &receivedBytes)
-{
-    Result result;
+Result DomainSocketServer::Read(ClientId id, std::string &message, size_t maxBytes, ReceivedFd &receivedFd) {
+    message.clear();
+    receivedFd = {};
     int32_t cfd;
     {
         std::lock_guard<std::mutex> guard(cfdsMutex_);
         if (id >= cfds_.size() || cfds_[id] == -1) {
-            result.SetError("invalid client id ");
-            return result;
+            return Result("invalid client id");
         }
         cfd = cfds_[id];
     }
@@ -211,23 +211,42 @@ Result DomainSocketServer::Read(ClientId id, std::string &message, size_t maxByt
     msgHdr.msg_controllen = sizeof(control);
     ssize_t ret = recvmsg(cfd, &msgHdr, MSG_CMSG_CLOEXEC);
     if (ret == -1) {
-        result.SetError("recv failed. " + std::string(strerror(errno)));
-        return result;
+        return Result("recv failed. " + std::string(strerror(errno)));
     }
+    bool invalidAncillary = (msgHdr.msg_flags & MSG_CTRUNC) != 0;
     for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msgHdr); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msgHdr, cmsg)) {
         if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
             cmsg->cmsg_len < CMSG_LEN(sizeof(int))) {
             continue;
         }
-        int fd = -1;
-        std::copy_n(reinterpret_cast<const char *>(CMSG_DATA(cmsg)), sizeof(int), reinterpret_cast<char *>(&fd));
-        if (fd >= 0) {
-            PushRecvFd(fd);
+        const size_t size = cmsg->cmsg_len - CMSG_LEN(0);
+        for (size_t offset = 0; offset + sizeof(int) <= size; offset += sizeof(int)) {
+            int fd = -1;
+            std::memcpy(&fd, CMSG_DATA(cmsg) + offset, sizeof(fd));
+            ReceivedFd next(fd);
+            if (receivedFd || !next) {
+                invalidAncillary = true;
+            } else {
+                receivedFd = std::move(next);
+            }
         }
     }
-    receivedBytes = static_cast<size_t>(ret);
-    message.assign(buffer.data(), receivedBytes);
-    return result;
+    if (invalidAncillary || (receivedFd && ret == 0)) {
+        // 附带数据已损坏，关闭连接并向读循环返回空消息，避免继续解析后续字节。
+        std::fprintf(stderr, "[mssanitizer] ERROR: Detection incomplete: Invalid or truncated IPC ancillary data\n");
+        receivedFd = {};
+        shutdown(cfd, SHUT_RDWR);
+        return {};
+    }
+    message.assign(buffer.data(), static_cast<size_t>(ret));
+    return {};
+}
+
+void DomainSocketServer::ShutdownClient(ClientId id) {
+    std::lock_guard<std::mutex> guard(cfdsMutex_);
+    if (id < cfds_.size() && cfds_[id] >= 0) {
+        shutdown(cfds_[id], SHUT_RDWR);
+    }
 }
 
 Result DomainSocketServer::Write(ClientId id, const std::string &message, size_t &sentBytes)
@@ -249,13 +268,14 @@ Result DomainSocketServer::Write(ClientId id, const std::string &message, size_t
     sentBytes = 0;
 
     while (size > 0) {
-        ret = write(cfd, buffer, size);
-        if (ret == -1) {
-            // 如果write返回-1说明对端已关闭，返回已写入字符数
-            result.SetError("write failed. " + std::string(strerror(errno)));
+        // 对端关闭时 write 可能触发 SIGPIPE；用 MSG_NOSIGNAL 避免终止进程。
+        // ret > 0 为本次发送字节数，ret == 0 为无进展，ret < 0 为出错。
+        ret = send(cfd, buffer, size, MSG_NOSIGNAL);
+        if (ret <= 0) {
+            result.SetError(
+                ret == 0 ? "write failed: send made no progress" : "write failed. " + std::string(strerror(errno)));
             break;
         }
-        // 写入成功，ret为已写入字节数
         size_t writeBytes = static_cast<size_t>(ret);
         sentBytes += writeBytes;
         size -= writeBytes;

@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <utility>
+#include <deque>
 
 #include "binary_buffer.h"
 #include "record_defs.h"
@@ -38,6 +39,7 @@ enum class PacketType : uint32_t {
     KERNEL_SUMMARY,      // 算子运行时信息
     KERNEL_BINARY,       // 算子二进制
     LOG_STRING,          // 子进程日志信息
+    KERNEL_BINARY_FD = 4, // The frame carries one SCM_RIGHTS descriptor.
 
     // sanitizer 特有的协议
     MEMORY_RECORD = 1000,  // Host 侧内存操作记录
@@ -230,8 +232,11 @@ class Protocol {
 public:
     Protocol() = default;
     virtual ~Protocol() = default;
-    virtual void Feed(std::string const &msg) = 0;
+    void Feed(std::string const &msg) { Feed(msg, ReceivedFd{}); }
+    virtual void Feed(std::string const &msg, ReceivedFd fd) = 0;
     virtual Packet GetPacket(void) = 0;
+    virtual const char *GetError() const = 0;
+    virtual bool Finish() = 0;
 };
 
 /*
@@ -259,8 +264,11 @@ class MemCheckProtocol : public Protocol {
 public:
     MemCheckProtocol();
     ~MemCheckProtocol() override = default;
-    void Feed(std::string const &msg) override;
+    using Protocol::Feed;
+    void Feed(std::string const &msg, ReceivedFd fd) override;
     Packet GetPacket(void) override;
+    const char *GetError() const override { return error_.empty() ? nullptr : error_.c_str(); }
+    bool Finish() override;
 
 private:
     bool GetPacketHead(PacketHead &head) const;
@@ -273,11 +281,15 @@ private:
     Packet GetBinaryDataPacket(void);
 
     Packet GetKernelBinaryPacket(void);
+    inline bool CheckBinarySize(uint64_t size);
+    void Fail(std::string reason);
 
     class Extractor;
     std::shared_ptr<Extractor> extractor_;
-    // P3: 已接收但尚未与长度对齐的 fd-backed 内核二进制 fd（-1 表示无）
-    int pendingBinaryFd_ { -1 };
+    PacketHead head_{PacketType::INVALID, 0, 0};
+    uint64_t binarySize_{0};
+    std::deque<ReceivedFd> binaryFds_;
+    std::string error_;
 };
 
 enum class ResponseStatus : uint32_t { SUCCESS = 0, FAIL = 1000 };

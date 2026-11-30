@@ -23,7 +23,7 @@
 #include <mutex>
 #include <vector>
 #include "result.h"
-
+#include "recv_fd.h"
 
 namespace Sanitizer {
 // DomainSocket 类提供基于 domain socket 的通信功能，基于 socket 的特性支持全双工
@@ -70,13 +70,14 @@ public:
      * @description 此接口返回失败一般会有几种情况：
      * 1. 指定的 id 超出了已连接客户端列表的范围
      * 2. 读取等待超时
-     * 3. 对端已关闭（EOF）
+     * 读取成功但 message 为空表示该连接不再提供数据。
      * @param id 要读取的客户端 id
      * @param message 读取到的字符串
      * @param maxBytes 一次读取的最大字节数
-     * @param receiveBytes 实际读取的字节数
+     * @param fd 随数据收到的文件描述符
      */
-    Result Read(ClientId id, std::string &message, size_t maxBytes, size_t &receivedBytes);
+    Result Read(ClientId id, std::string &message, size_t maxBytes, ReceivedFd &fd);
+    void ShutdownClient(ClientId id);
 
     /** 向指定客户端写入数据
      * @description 此接口返回失败一般会有几种情况：

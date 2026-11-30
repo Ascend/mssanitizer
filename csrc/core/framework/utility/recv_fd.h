@@ -8,34 +8,41 @@
 #ifndef CORE_UTILITY_RECV_FD_H
 #define CORE_UTILITY_RECV_FD_H
 
-#include <deque>
+#include <unistd.h>
 
 namespace Sanitizer {
 
-// 接收端在本线程内收到的 SCM_RIGHTS fd 队列。
-// server 在 Read（recvmsg）时入队，协议层在解析 KERNEL_BINARY 时出队；
-// 二者运行在同一线程，故使用 thread_local 无需加锁。
-inline std::deque<int> &RecvFdQueue()
-{
-    static thread_local std::deque<int> queue;
-    return queue;
-}
-
-inline void PushRecvFd(int fd)
-{
-    RecvFdQueue().push_back(fd);
-}
-
-inline int PopRecvFd()
-{
-    auto &queue = RecvFdQueue();
-    if (queue.empty()) {
-        return -1;
+class ReceivedFd {
+public:
+    ReceivedFd() = default;
+    explicit ReceivedFd(int fd) : fd_(fd) {}
+    ~ReceivedFd() { Reset(); }
+    ReceivedFd(const ReceivedFd &) = delete;
+    ReceivedFd &operator=(const ReceivedFd &) = delete;
+    ReceivedFd(ReceivedFd &&other) noexcept : fd_(other.Release()) {}
+    ReceivedFd &operator=(ReceivedFd &&other) noexcept {
+        if (this != &other) {
+            Reset();
+            fd_ = other.Release();
+        }
+        return *this;
     }
-    int fd = queue.front();
-    queue.pop_front();
-    return fd;
-}
+    explicit operator bool() const { return fd_ >= 0; }
+    int Get() const { return fd_; }
+    int Release() {
+        const int fd = fd_;
+        fd_ = -1;
+        return fd;
+    }
+
+private:
+    void Reset() {
+        if (fd_ >= 0) {
+            close(fd_);
+        }
+    }
+    int fd_{-1};
+};
 
 } // namespace Sanitizer
 

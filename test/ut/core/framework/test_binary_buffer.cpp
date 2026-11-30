@@ -49,17 +49,17 @@ TEST(BinaryBuffer, from_empty_vector_expect_empty_view) {
 }
 
 TEST(BinaryBuffer, from_mapped_fd_with_invalid_args_expect_null_and_close) {
-    ASSERT_EQ(BinaryBuffer::FromMappedFd(-1, 8U), nullptr);
+    ASSERT_EQ(BinaryBuffer::FromMappedFd(ReceivedFd{}, 8U), nullptr);
     int fd = TestUtility::CreatePayloadFd(KERNEL_PAYLOAD);
     ASSERT_GE(fd, 0);
     // len 为 0 时构建失败，并接管关闭 fd
-    ASSERT_EQ(BinaryBuffer::FromMappedFd(fd, 0U), nullptr);
+    ASSERT_EQ(BinaryBuffer::FromMappedFd(ReceivedFd(fd), 0U), nullptr);
 }
 
 TEST(BinaryBuffer, from_mapped_fd_expect_zero_copy_view) {
     int fd = TestUtility::CreatePayloadFd(KERNEL_PAYLOAD);
     ASSERT_GE(fd, 0);
-    auto buffer = BinaryBuffer::FromMappedFd(fd, KERNEL_PAYLOAD.size());
+    auto buffer = BinaryBuffer::FromMappedFd(ReceivedFd(fd), KERNEL_PAYLOAD.size());
     ASSERT_NE(buffer, nullptr);
     ASSERT_EQ(buffer->size(), KERNEL_PAYLOAD.size());
     ASSERT_EQ(std::string(buffer->data(), buffer->size()), KERNEL_PAYLOAD);
@@ -68,7 +68,7 @@ TEST(BinaryBuffer, from_mapped_fd_expect_zero_copy_view) {
 TEST(Packet, from_binary_buffer_expect_expose_view_and_rebind) {
     int fd = TestUtility::CreatePayloadFd(KERNEL_PAYLOAD);
     ASSERT_GE(fd, 0);
-    auto buffer = BinaryBuffer::FromMappedFd(fd, KERNEL_PAYLOAD.size());
+    auto buffer = BinaryBuffer::FromMappedFd(ReceivedFd(fd), KERNEL_PAYLOAD.size());
     ASSERT_NE(buffer, nullptr);
 
     Packet packet(PacketType::KERNEL_BINARY, buffer);

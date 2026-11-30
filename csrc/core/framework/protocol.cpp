@@ -24,7 +24,6 @@
 #include "utility/cpp_future.h"
 #include "utility/elf_loader.h"
 #include "utility/log.h"
-#include "utility/recv_fd.h"
 #include "utility/serializer.h"
 
 namespace Sanitizer {
@@ -36,6 +35,7 @@ bool IsKnownPacketType(PacketType type) {
     case PacketType::DEVICE_SUMMARY:
     case PacketType::KERNEL_SUMMARY:
     case PacketType::KERNEL_BINARY:
+    case PacketType::KERNEL_BINARY_FD:
     case PacketType::LOG_STRING:
     case PacketType::MEMORY_RECORD:
     case PacketType::KERNEL_RECORD:
@@ -63,7 +63,7 @@ public:
     template<typename T>
     inline bool Read(T &val);
     inline bool Read(uint64_t size, std::string &buffer);
-    inline void Feed(const std::string &msg);
+    inline bool Feed(const std::string &msg);
     inline void Reserve(uint64_t payloadSize);
     inline void Swap(Extractor &rhs);
 
@@ -78,8 +78,7 @@ private:
     std::mutex mutex_;
 };
 
-MemCheckProtocol::Extractor::Extractor(Extractor const &rhs)
-    : bytes_(rhs.bytes_), offset_{rhs.offset_} { }
+MemCheckProtocol::Extractor::Extractor(Extractor const &rhs) : bytes_(rhs.bytes_), offset_{rhs.offset_} {}
 
 MemCheckProtocol::Extractor &MemCheckProtocol::Extractor::operator=(Extractor rhs)
 {
@@ -105,7 +104,7 @@ bool MemCheckProtocol::Extractor::Read(T &val)
 bool MemCheckProtocol::Extractor::Read(uint64_t size, std::string &buffer)
 {
     std::lock_guard<std::mutex> guard(mutex_);
-    if (offset_ + size > bytes_.size()) {
+    if (size > Size()) {
         return false;
     }
     if (offset_ == 0UL && size == bytes_.size()) {
@@ -124,13 +123,14 @@ bool MemCheckProtocol::Extractor::Read(uint64_t size, std::string &buffer)
     return true;
 }
 
-void MemCheckProtocol::Extractor::Feed(const std::string &msg)
-{
+bool MemCheckProtocol::Extractor::Feed(const std::string &msg) {
     std::lock_guard<std::mutex> guard(mutex_);
     // 限制协议解析流的最大长度
     if (bytes_.size() + msg.size() < MAX_STREAM_LEN) {
         bytes_ += msg;
+        return true;
     }
+    return false;
 }
 
 void MemCheckProtocol::Extractor::Reserve(uint64_t payloadSize)
@@ -195,57 +195,61 @@ bool MemCheckProtocol::GetPacketHead(PacketHead &head) const
     return true;
 }
 
-// P3：优先消费发送方经 SCM_RIGHTS 传来的 fd，mmap 后零拷贝构造 Packet；
-// 若无 fd（旧协议/内存模式/回退）则走原有字节流路径。
-Packet MemCheckProtocol::GetKernelBinaryPacket(void)
-{
-    if (pendingBinaryFd_ < 0) {
-        pendingBinaryFd_ = PopRecvFd();
-    }
-    if (pendingBinaryFd_ < 0) {
-        return GetBinaryDataPacket<Packet::KernelBinary>();
-    }
+Packet MemCheckProtocol::GetKernelBinaryPacket(void) {
     uint64_t length = 0;
     if (!extractor_->Read(length)) {
-        // 长度尚未到达：保留 fd，等待后续数据
         return Packet();
     }
-    BinaryBuffer::Ptr buffer = BinaryBuffer::FromMappedFd(pendingBinaryFd_, length);
-    pendingBinaryFd_ = -1;
+    if (binaryFds_.empty()) {
+        Fail("Missing descriptor for kernel binary fd frame");
+        return Packet();
+    }
+    if (length == 0) {
+        Fail("Invalid kernel binary fd frame length (0)");
+        return Packet();
+    }
+    if (!CheckBinarySize(length)) {
+        return Packet();
+    }
+    auto fd = std::move(binaryFds_.front());
+    binaryFds_.pop_front();
+    BinaryBuffer::Ptr buffer = BinaryBuffer::FromMappedFd(std::move(fd), length);
     if (buffer == nullptr) {
-        SAN_ERROR_LOG("Failed to mmap kernel binary fd (length: %lu).", length);
+        Fail("Failed to mmap kernel binary fd (length: " + std::to_string(length) + ")");
         return Packet();
     }
     SAN_INFO_LOG("Kernel binary received via fd, mmap %lu bytes (zero-copy).", length);
     return Packet(PacketType::KERNEL_BINARY, std::move(buffer));
 }
 
+inline bool MemCheckProtocol::CheckBinarySize(uint64_t size) {
+    if (size <= detail::MAX_LEGAL_ELF_SEGMENT_SIZE) {
+        return true;
+    }
+    Fail("Binary data length (" + std::to_string(size) + ") exceeds the max kernel object size (" +
+        std::to_string(detail::MAX_LEGAL_ELF_SEGMENT_SIZE) + "), closing the connection.");
+    return false;
+}
+
 bool MemCheckProtocol::GetBinaryData(std::string &data)
 {
-    thread_local static uint64_t size{};
-    if (size == 0UL) {
-        if (!extractor_->Read(size)) {
+    if (binarySize_ == 0UL) {
+        if (!extractor_->Read(binarySize_)) {
             return false;
         }
         // 安全校验：长度字段来源于 IPC 流，可能被恶意篡改或损坏。
         // 上限取 kernel object（ELF 段）允许的最大尺寸，防止超大长度触发超量内存分配。
-        if (size > detail::MAX_LEGAL_ELF_SEGMENT_SIZE) {
-            SAN_ERROR_LOG("Binary data length (%lu) exceeds the max kernel object size (%lu), drop this packet.",
-                size, detail::MAX_LEGAL_ELF_SEGMENT_SIZE);
-            size = 0UL;
+        if (!CheckBinarySize(binarySize_)) {
             return false;
         }
-        if (size > 0UL) {
-            extractor_->Reserve(size);
+        if (binarySize_ > 0UL) {
+            extractor_->Reserve(binarySize_);
         }
     }
-    if (extractor_->Size() < size) {
+    if (!extractor_->Read(binarySize_, data)) {
         return false;
     }
-    if (!extractor_->Read(size, data)) {
-        return false;
-    }
-    size = 0UL;
+    binarySize_ = 0UL;
     return true;
 }
 
@@ -271,6 +275,8 @@ Packet MemCheckProtocol::GetPayLoad(PacketHead head) {
         case PacketType::MEM_REGION_PERMISSION:
             return GetTriviallyCopyable<MemRegionPermissionDesc>();
         case PacketType::KERNEL_BINARY:
+            return GetBinaryDataPacket<Packet::KernelBinary>();
+        case PacketType::KERNEL_BINARY_FD:
             return GetKernelBinaryPacket();
         case PacketType::LOG_STRING:
             return GetBinaryDataPacket<Packet::LogString>();
@@ -282,28 +288,52 @@ Packet MemCheckProtocol::GetPayLoad(PacketHead head) {
     }
 }
 
-void MemCheckProtocol::Feed(std::string const &msg)
-{
-    if (msg.size() != 0U) {
-        extractor_->Feed(msg);
+void MemCheckProtocol::Feed(std::string const &msg, ReceivedFd fd) {
+    if (!error_.empty() || msg.empty()) {
+        return;
     }
+    if (!extractor_->Feed(msg)) {
+        Fail("IPC receive buffer limit exceeded");
+        return;
+    }
+    if (fd) {
+        binaryFds_.push_back(std::move(fd));
+    }
+}
+
+void MemCheckProtocol::Fail(std::string reason) {
+    error_ = std::move(reason);
+    binarySize_ = 0;
+    binaryFds_.clear();
+}
+
+bool MemCheckProtocol::Finish() {
+    if (error_.empty() && (head_.type != PacketType::INVALID || extractor_->Size() != 0 || !binaryFds_.empty())) {
+        Fail("IPC connection closed with an incomplete frame");
+    }
+    return error_.empty();
 }
 
 Packet MemCheckProtocol::GetPacket(void)
 {
-    // 接收包头，并根据包头把RawBytes转换为对应的结构体
-    thread_local static PacketHead head{PacketType::INVALID};
-    if (head.type == PacketType::INVALID) {
-        if (!GetPacketHead(head)) {
+    if (!error_.empty()) {
+        return Packet{};
+    }
+    if (head_.type == PacketType::INVALID) {
+        if (!GetPacketHead(head_)) {
+            return Packet{};
+        }
+        if (head_.type == PacketType::INVALID) {
+            Fail("Unknown IPC packet type");
             return Packet{};
         }
     }
 
-    Packet packet = GetPayLoad(head);
+    Packet packet = GetPayLoad(head_);
     // 如果 Packet 解析成功则重置 head，下一次接收到数据后解析包头
     if (packet.GetType() != PacketType::INVALID) {
-        packet.SetOrderId(head.orderId);
-        head.type = PacketType::INVALID;
+        packet.SetOrderId(head_.orderId);
+        head_.type = PacketType::INVALID;
     }
 
     return packet;

@@ -18,11 +18,15 @@
 #define CORE_FRAMEWORK_BINARY_BUFFER_H
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include "utility/recv_fd.h"
 
 namespace Sanitizer {
 
@@ -64,21 +68,19 @@ public:
     }
 
     // 接管 fd 的所有权并 mmap（MAP_PRIVATE 只读）；失败时关闭 fd 返回 nullptr
-    static Ptr FromMappedFd(int fd, std::size_t len)
-    {
-        if (fd < 0 || len == 0) {
-            if (fd >= 0) {
-                close(fd);
-            }
-            return nullptr;
-        }
-        void *m = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
-        if (m == MAP_FAILED) {
-            close(fd);
+    static Ptr FromMappedFd(ReceivedFd owned, std::size_t len) {
+        const int fd = owned.Get();
+        struct stat info {};
+        if (fd < 0 || len == 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+            len > static_cast<std::uintmax_t>(info.st_size)) {
             return nullptr;
         }
         auto self = std::shared_ptr<BinaryBuffer>(new BinaryBuffer());
-        self->fd_ = fd;
+        void *m = mmap(nullptr, len, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (m == MAP_FAILED) {
+            return nullptr;
+        }
+        self->fd_ = owned.Release();
         self->map_ = m;
         self->mapLen_ = len;
         self->data_ = static_cast<const char *>(m);

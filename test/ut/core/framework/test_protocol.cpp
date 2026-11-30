@@ -16,6 +16,7 @@
 
 
 #include <gtest/gtest.h>
+#include <fcntl.h>
 #include <thread>
 
 #include "fd_test_util.h"
@@ -289,20 +290,142 @@ TEST(Protocol, get_kernel_binary_from_fd_expect_zero_copy_packet)
     const std::string payload = "mmap-kernel-binary";
     int fd = TestUtility::CreatePayloadFd(payload);
     ASSERT_GE(fd, 0);
-    // P3：模拟发送方经 SCM_RIGHTS 传来的 fd，接收端 mmap 零拷贝构造 Packet
-    PushRecvFd(fd);
-
-    PacketHead header;
-    header.type = PacketType::KERNEL_BINARY;
-
+    const auto frame = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 17}, uint64_t{payload.size()});
     MemCheckProtocol protocol;
-    protocol.Feed(Serialize(header, static_cast<uint64_t>(payload.size())));
+    protocol.Feed(frame.substr(0, 1), ReceivedFd(fd));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    protocol.Feed(frame.substr(1));
     Packet packet = protocol.GetPacket();
 
     ASSERT_EQ(packet.GetType(), PacketType::KERNEL_BINARY);
+    ASSERT_EQ(packet.GetOrderId(), 17);
     ASSERT_NE(packet.GetBinaryBuffer(), nullptr);
     ASSERT_EQ(packet.GetPayload().binary.len, payload.size());
     ASSERT_EQ(std::string(packet.GetPayload().binary.buf, packet.GetPayload().binary.len), payload);
+}
+
+TEST(Protocol, binary_byte_stream_frame_does_not_consume_next_binary_descriptor) {
+    const std::string ordinary = "byte-stream";
+    const std::string mapped = "fd-content";
+    const int fd = TestUtility::CreatePayloadFd(mapped);
+    ASSERT_GE(fd, 0);
+    const auto bytes = Serialize(PacketHead{PacketType::KERNEL_BINARY, 0, 17}, uint64_t{ordinary.size()}) + ordinary;
+    const auto frame = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 18}, uint64_t{mapped.size()});
+    MemCheckProtocol protocol;
+    protocol.Feed(bytes.substr(0, bytes.size() - 1));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    protocol.Feed(bytes.substr(bytes.size() - 1) + frame, ReceivedFd(fd));
+    auto packet = protocol.GetPacket();
+    ASSERT_EQ(packet.GetType(), PacketType::KERNEL_BINARY);
+    EXPECT_EQ(packet.GetOrderId(), 17);
+    EXPECT_EQ(packet.GetBinaryBuffer(), nullptr);
+    EXPECT_EQ(std::string(packet.GetPayload().binary.buf, packet.GetPayload().binary.len), ordinary);
+    packet = protocol.GetPacket();
+    ASSERT_EQ(packet.GetType(), PacketType::KERNEL_BINARY);
+    EXPECT_EQ(packet.GetOrderId(), 18);
+    ASSERT_NE(packet.GetBinaryBuffer(), nullptr);
+    EXPECT_EQ(std::string(packet.GetPayload().binary.buf, packet.GetPayload().binary.len), mapped);
+    EXPECT_TRUE(protocol.Finish());
+}
+
+TEST(Protocol, complete_fd_frame_without_descriptor_is_an_error) {
+    const auto frame = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 17}, uint64_t{10});
+    MemCheckProtocol protocol;
+    protocol.Feed(frame.substr(0, 1));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    protocol.Feed(frame.substr(1));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    EXPECT_NE(protocol.GetError(), nullptr);
+}
+
+TEST(Protocol, split_fd_frames_consume_descriptors_in_order) {
+    const int first = TestUtility::CreatePayloadFd("first");
+    ASSERT_GE(first, 0);
+    ReceivedFd firstFd(first);
+    const int second = TestUtility::CreatePayloadFd("second");
+    ASSERT_GE(second, 0);
+    const auto a = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 1}, uint64_t{5});
+    const auto b = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 2}, uint64_t{6});
+    MemCheckProtocol protocol;
+    protocol.Feed(a.substr(0, a.size() - 1), std::move(firstFd));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    protocol.Feed(a.substr(a.size() - 1) + b, ReceivedFd(second));
+    for (const std::string expected : {"first", "second"}) {
+        const auto packet = protocol.GetPacket();
+        ASSERT_EQ(packet.GetType(), PacketType::KERNEL_BINARY);
+        EXPECT_EQ(std::string(packet.GetPayload().binary.buf, packet.GetPayload().binary.len), expected);
+    }
+    EXPECT_TRUE(protocol.Finish());
+}
+
+TEST(Protocol, rejected_fd_frame_clears_descriptor_and_stops_parsing) {
+    const std::string payload = "short";
+    for (const auto len : {uint64_t{0}, uint64_t{payload.size() + 1}, detail::MAX_LEGAL_ELF_SEGMENT_SIZE + 1}) {
+        const int fd = TestUtility::CreatePayloadFd(payload);
+        ASSERT_GE(fd, 0);
+        const auto frame = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 17}, len);
+        MemCheckProtocol protocol;
+        protocol.Feed(frame.substr(0, 1), ReceivedFd(fd));
+        protocol.Feed(frame.substr(1));
+        EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+        EXPECT_NE(protocol.GetError(), nullptr);
+        EXPECT_EQ(fcntl(fd, F_GETFD), -1);
+        protocol.Feed(Serialize(PacketHead{PacketType::KERNEL_BINARY, 0, 18}, uint64_t{0}));
+        EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+        EXPECT_FALSE(protocol.Finish());
+    }
+}
+
+TEST(Protocol, eof_with_partial_fd_frame_closes_descriptor) {
+    const int fd = TestUtility::CreatePayloadFd("fd-content");
+    ASSERT_GE(fd, 0);
+    const auto frame = Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 17}, uint64_t{10});
+    MemCheckProtocol protocol;
+    protocol.Feed(frame.substr(0, 1), ReceivedFd(fd));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    EXPECT_FALSE(protocol.Finish());
+    EXPECT_EQ(fcntl(fd, F_GETFD), -1);
+}
+
+TEST(Protocol, mmap_failure_closes_descriptor_and_stops_parsing) {
+    const int backingFd = TestUtility::CreatePayloadFd("elf");
+    ASSERT_GE(backingFd, 0);
+    ReceivedFd backing(backingFd);
+    // A write-only regular file passes fstat but cannot be mapped for reading.
+    const auto path = "/proc/self/fd/" + std::to_string(backingFd);
+    const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    MemCheckProtocol protocol;
+    protocol.Feed(Serialize(PacketHead{PacketType::KERNEL_BINARY_FD, 0, 17}, uint64_t{3}), ReceivedFd(fd));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    EXPECT_STREQ(protocol.GetError(), "Failed to mmap kernel binary fd (length: 3)");
+    EXPECT_EQ(fcntl(fd, F_GETFD), -1);
+    EXPECT_FALSE(protocol.Finish());
+}
+
+TEST(Protocol, descriptor_with_only_an_ordinary_frame_is_rejected_at_eof) {
+    const int fd = TestUtility::CreatePayloadFd("elf");
+    ASSERT_GE(fd, 0);
+    MemCheckProtocol protocol;
+    protocol.Feed(Serialize(PacketHead{PacketType::LOG_STRING, 0, 17}, uint64_t{3}) + "log", ReceivedFd(fd));
+    EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::LOG_STRING);
+    EXPECT_FALSE(protocol.Finish());
+    EXPECT_EQ(fcntl(fd, F_GETFD), -1);
+}
+
+TEST(Protocol, pending_byte_stream_length_is_per_instance) {
+    const PacketHead head{PacketType::KERNEL_BINARY, 0, 17};
+    MemCheckProtocol incomplete;
+    incomplete.Feed(Serialize(head, uint64_t{100}) + "incomplete");
+    EXPECT_EQ(incomplete.GetPacket().GetType(), PacketType::INVALID);
+
+    MemCheckProtocol protocol;
+    protocol.Feed(Serialize(head, uint64_t{3}) + "elf");
+    const auto packet = protocol.GetPacket();
+    ASSERT_EQ(packet.GetType(), PacketType::KERNEL_BINARY);
+    EXPECT_EQ(packet.GetPayload().binary.len, 3);
+    EXPECT_TRUE(protocol.Finish());
+    EXPECT_FALSE(incomplete.Finish());
 }
 
 TEST(Protocol, get_kernel_binary_with_oversized_length_expect_invalid_packet)
@@ -316,6 +439,9 @@ TEST(Protocol, get_kernel_binary_with_oversized_length_expect_invalid_packet)
     protocol.Feed(Serialize(header, oversize));
     Packet packet = protocol.GetPacket();
     ASSERT_EQ(packet.GetType(), PacketType::INVALID);
+    const auto expected = "Binary data length (" + std::to_string(oversize) + ") exceeds the max kernel object size (" +
+        std::to_string(detail::MAX_LEGAL_ELF_SEGMENT_SIZE) + "), closing the connection.";
+    EXPECT_STREQ(protocol.GetError(), expected.c_str());
 }
 
 namespace Sanitizer {

@@ -15,6 +15,8 @@
  * ------------------------------------------------------------------------- */
 
 #include <gtest/gtest.h>
+#include <fcntl.h>
+#include <utility>
 
 #include "utility/recv_fd.h"
 
@@ -22,25 +24,17 @@ using namespace Sanitizer;
 
 namespace {
 
-void DrainRecvFdQueue() {
-    while (PopRecvFd() >= 0) {
+TEST(RecvFd, move_transfers_ownership_and_destruction_closes_descriptor) {
+    const int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    {
+        ReceivedFd first(fd);
+        ReceivedFd second(std::move(first));
+        EXPECT_FALSE(static_cast<bool>(first));
+        EXPECT_TRUE(static_cast<bool>(second));
+        EXPECT_NE(fcntl(fd, F_GETFD), -1);
     }
-}
-
-TEST(RecvFd, pop_from_empty_queue_expect_minus_one) {
-    DrainRecvFdQueue();
-    ASSERT_EQ(PopRecvFd(), -1);
-}
-
-TEST(RecvFd, push_then_pop_expect_fifo_order) {
-    DrainRecvFdQueue();
-    PushRecvFd(11);
-    PushRecvFd(22);
-    PushRecvFd(33);
-    ASSERT_EQ(PopRecvFd(), 11);
-    ASSERT_EQ(PopRecvFd(), 22);
-    ASSERT_EQ(PopRecvFd(), 33);
-    ASSERT_EQ(PopRecvFd(), -1);
+    EXPECT_EQ(fcntl(fd, F_GETFD), -1);
 }
 
 } // namespace

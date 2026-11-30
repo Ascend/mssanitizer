@@ -47,10 +47,14 @@ public:
     void Start()
     {
         server_.RegisterMsgHandler(
-            [this](CommunicationServer::ClientId, std::string msg, CommunicationServer::MsgResponseFunc &rsp) {
+            [this](pid_t, const std::string &msg, ReceivedFd, CommunicationServer::MsgResponseFunc &rsp) {
+                if (msg.empty()) {
+                    return true;
+                }
                 std::lock_guard<std::mutex> lock(mtx_);
                 receivedMsgs_.push_back(msg);
                 cv_.notify_all();
+                return true;
             });
         server_.SetClientConnectHook([this](CommunicationServer::ClientId id) {
             Config config{};

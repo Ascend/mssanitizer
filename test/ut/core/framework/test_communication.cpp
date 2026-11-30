@@ -60,8 +60,11 @@ TEST(CommunicationServerTest, RegisterMsgHandler_expect_callable) {
     std::string socketPath = "/tmp/msop_connect_register_msg.202511121043.12345.sock";
     CommunicationServer server(socketPath);
     std::atomic<bool> handlerCalled{false};
-    server.RegisterMsgHandler([&handlerCalled](CommunicationServer::ClientId, std::string msg,
-                                  CommunicationServer::MsgResponseFunc &rsp) { handlerCalled.store(true); });
+    server.RegisterMsgHandler(
+        [&handlerCalled](pid_t, const std::string &msg, ReceivedFd, CommunicationServer::MsgResponseFunc &rsp) {
+            handlerCalled.store(true);
+            return true;
+        });
     server.StartListen();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     EXPECT_FALSE(handlerCalled.load());
@@ -102,7 +105,8 @@ TEST(CommunicationServerTest, NullSocket_expect_fail)
     CommunicationServer server(socketPath);
     server.socket_ = nullptr;
     std::string msg;
-    EXPECT_TRUE(server.Read(0, msg).Fail());
+    ReceivedFd fd;
+    EXPECT_TRUE(server.Read(0, msg, fd).Fail());
     EXPECT_TRUE(server.Write(0, "test").Fail());
 }
 
@@ -114,9 +118,12 @@ TEST(CommunicationServerTest, Listen_ReceiveAndResponse_expect_success)
     std::promise<std::string> msgPromise;
     auto msgFuture = msgPromise.get_future();
     server.RegisterMsgHandler(
-        [&](CommunicationServer::ClientId, std::string msg, CommunicationServer::MsgResponseFunc &rsp) {
-            msgPromise.set_value(msg);
-            rsp("server_response");
+        [&](pid_t, const std::string &msg, ReceivedFd, CommunicationServer::MsgResponseFunc &rsp) {
+            if (!msg.empty()) {
+                msgPromise.set_value(msg);
+                rsp("server_response");
+            }
+            return true;
         });
     server.SetClientConnectHook([](CommunicationServer::ClientId) {});
     server.StartListen();

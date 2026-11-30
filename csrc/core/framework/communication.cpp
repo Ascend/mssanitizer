@@ -70,44 +70,44 @@ void CommunicationServer::StartListen()
     });
 }
 
-void CommunicationServer::Listen(ClientId clientId)
-{
+void CommunicationServer::Listen(ClientId clientId) {
     std::string msg;
-    while (msg.size() != 0 || runFlag_) {
-        msg.clear();
-        Result result = Read(clientId, msg);
-        if (result.Fail()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1000)); // 等待1000ms重试
+    bool receivedData = false;
+    MsgResponseFunc msgRspFunc = [this, clientId](const std::string &response) {
+        if (!response.empty() && this->Write(clientId, response).Fail()) {
+            SAN_ERROR_LOG("Failed to write back message response. response:(len: %lu).", response.size());
+        }
+    };
+    while (!msg.empty() || runFlag_) {
+        ReceivedFd fd;
+        if (Read(clientId, msg, fd).Fail()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
             continue;
         }
-        // 用于写回执行结果
-        MsgResponseFunc msgRspFunc = [this, clientId](const std::string &response) {
-            if (!response.empty() && this->Write(clientId, response).Fail()) {
-                SAN_ERROR_LOG("Failed to write back message response. response:(len: %lu).", response.size());
+        if (msg.empty()) {
+            if (receivedData && msgHandler_ != nullptr &&
+                !msgHandler_(socket_->GetClientPid(clientId), msg, {}, msgRspFunc)) {
+                socket_->ShutdownClient(clientId);
             }
-        };
-        if (msgHandler_ != nullptr && msg.size()) {
-            msgHandler_(socket_->GetClientPid(clientId), msg, msgRspFunc);
+            return;
+        }
+        receivedData = true;
+        if (msgHandler_ != nullptr && !msgHandler_(socket_->GetClientPid(clientId), msg, std::move(fd), msgRspFunc)) {
+            socket_->ShutdownClient(clientId);
+            return;
         }
     }
 }
 
-Result CommunicationServer::Read(ClientId clientId, std::string &msg)
-{
-    Result result;
+Result CommunicationServer::Read(ClientId clientId, std::string &msg, ReceivedFd &fd) {
     if (socket_ == nullptr) {
-        result.SetError("socket is null");
-        return result;
+        msg.clear();
+        fd = {};
+        return Result("socket is null");
     }
 
     constexpr std::size_t maxSize = 1024ULL;
-    size_t readSize = 0;
-    result = socket_->Read(clientId, msg, maxSize, readSize);
-    if (result.Fail()) {
-        result.SetError("read error");
-        return result;
-    }
-    return result;
+    return socket_->Read(clientId, msg, maxSize, fd);
 }
 
 Result CommunicationServer::Write(ClientId clientId, std::string const &msg)

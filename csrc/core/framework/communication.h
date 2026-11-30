@@ -34,7 +34,8 @@ class CommunicationServer {
 public:
     using ClientId = std::size_t;
     using MsgResponseFunc = std::function<void(const std::string&)>;
-    using MsgHandleFunc = std::function<void(pid_t, std::string, MsgResponseFunc &)>;
+    // Empty input marks EOF. A false result ends the connection after a protocol error.
+    using MsgHandleFunc = std::function<bool(pid_t, const std::string &, ReceivedFd, MsgResponseFunc &)>;
     using ClientConnectHook = std::function<void(ClientId)>;
 
     explicit CommunicationServer(const std::string& socketPath);
@@ -56,11 +57,10 @@ public:
     /** 从客户端读取数据
      * @description 当客户端未写入数据时阻塞，目前超时时间固定为 1s
      * @param clientId 要读取的客户端 id
-     * @param msg 读取到的数据，当接口返回 -1 时为无效值
-     * @return -1 表示读取失败或超时
-     *         >0 表示读取成功，并返回读取到的数据长度
+     * @param msg 读取到的数据，连接读完时为空
+     * @param fd 随数据收到的文件描述符
      */
-    Result Read(ClientId clientId, std::string &msg);
+    Result Read(ClientId clientId, std::string &msg, ReceivedFd &fd);
 
     /** 向客户端写入数据
      * @description 当缓冲区满时阻塞
@@ -84,7 +84,7 @@ public:
     void Close();
 
 protected:
-    bool runFlag_ { false };
+    std::atomic<bool> runFlag_{false};
     std::unique_ptr<Sanitizer::DomainSocketServer> socket_;
     // maxClientNum_不作为参数传入，默认为9
     std::size_t maxClientNum_ = 30;
