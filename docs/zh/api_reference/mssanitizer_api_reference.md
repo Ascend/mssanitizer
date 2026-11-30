@@ -577,7 +577,7 @@ msSanitizer工具调用的mstx接口列表如[表13](#table111)所示，具体�
     regionsDesc.regionCount = 1;
     regionsDesc.regionDescArray = rangesDesc;
     regionsDesc.regionHandleArrayOut = regionHandles;
-    mstxMemRegionsRegister(globalDomain, regionsDesc);              // 二次分配注册
+    mstxMemRegionsRegister(globalDomain, &regionsDesc);              // 二次分配注册
     Do(blockDim, nullptr, stream, gm);                            // 算子Kernel函数
     mstxMemRegionRef_t regionRef[1] = {};
     regionRef[0].refType = MSTX_MEM_REGION_REF_TYPE_HANDLE;
