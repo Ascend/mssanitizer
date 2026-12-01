@@ -438,7 +438,7 @@ inline void HandleKernelBinary(Packet::BinaryPayload const &payload, BinaryBuffe
     }
 
     if (fileMapping.size() >= MAX_FILE_MAPPING_BUFF_SIZE) {
-        SAN_INFO_LOG("File mapping size greater than limit.");
+        SAN_WARN_LOG("File mapping size greater than limit, the source file name in the report will be unavailable.");
         return;
     }
 
