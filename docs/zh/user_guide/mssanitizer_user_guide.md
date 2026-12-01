@@ -787,3 +787,4 @@ error  info   warn
 9. 工具暂不支持通过aclnn配置CCU方式下发的算子进行异常检测。
 10. 工具暂不支持识别由HCCL提供的共享内存。
 11. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
+12. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。
