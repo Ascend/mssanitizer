@@ -17,6 +17,7 @@
 
 #include "command.h"
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <functional>
 #include <memory>
@@ -438,6 +439,9 @@ inline void HandleKernelBinary(Packet::BinaryPayload const &payload, BinaryBuffe
     }
 
     if (fileMapping.size() >= MAX_FILE_MAPPING_BUFF_SIZE) {
+        std::cout << "[mssanitizer] [warning] The instrumentation file mapping is greater than the 1GB limit, "
+                     "it will not be loaded and the source file name in the report will be shown as <unknown>."
+                  << std::endl;
         SAN_INFO_LOG("File mapping size greater than limit.");
         return;
     }
