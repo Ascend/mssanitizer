@@ -325,6 +325,8 @@ BoundsCheck::BoundsCheck(bool localMemoryNeedAlloc) : localMemoryNeedAlloc_{loca
 
 void BoundsCheck::Init(ChipInfo const &chipInfo, uint32_t ssbufSize)
 {
+    ubSize_ = chipInfo.ubSize;
+    ubBound_ = chipInfo.ubSize;
     // 卡切换时除 GM 内存外其他内存都重新初始化
     if (!localMemoryNeedAlloc_) {
         bounds_[AddressSpace::L1] = MakeUnique<UnionBounds>(0, chipInfo.l1Size);
@@ -336,6 +338,27 @@ void BoundsCheck::Init(ChipInfo const &chipInfo, uint32_t ssbufSize)
     bounds_[AddressSpace::PRIVATE] = MakeUnique<UnionBounds>(0, chipInfo.privateSize);
     // ssbufSize 仅在 Ascend950(dav_3510) 上非 0；其他芯片注册 0 容量，避免 0x40000 窗口被放行。
     bounds_[AddressSpace::SSBUF] = MakeUnique<UnionBounds>(0, ssbufSize);
+}
+
+void BoundsCheck::SetUbBound(uint32_t ubBound)
+{
+    if (localMemoryNeedAlloc_) {   // MSTX 使用离散分配范围
+        return;
+    }
+    if (ubBound == UB_BOUND_NONE) {   // 非 SIMT 或布局不可用：保持芯片既有 UB 范围
+        ubBound_ = ubSize_ != 0U ? ubSize_ : UB_TOTAL_SIZE;
+    } else {
+        // SIMT 下尾部至少 32KB 是 Data Cache，边界最高 224KB
+        const uint64_t chipUbBound = ubSize_ != 0U ? ubSize_ : UB_PHYSICAL_BOUND;
+        const uint64_t simtMax = chipUbBound < UB_PHYSICAL_BOUND ? chipUbBound : UB_PHYSICAL_BOUND;
+        ubBound_ = ubBound < simtMax ? ubBound : simtMax;
+    }
+    bounds_[AddressSpace::UB] = MakeUnique<UnionBounds>(0, ubBound_);
+}
+
+uint64_t BoundsCheck::UbBound() const
+{
+    return ubBound_;
 }
 
 ErrorMsg BoundsCheck::Add(AddressSpace space, uint64_t addr, uint64_t size, uint32_t permission)

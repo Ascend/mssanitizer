@@ -421,3 +421,58 @@ TEST(BoundsCheck, bounds_check_unregistered_space_expect_return_success)
     msg = boundsCheck.Check(AddressSpace::FB, 0, 4, AccessType::WRITE);
     ASSERT_FALSE(msg.isError);
 }
+
+namespace {
+ChipInfo MakeChipInfo(uint32_t ubSize)
+{
+    ChipInfo chipInfo{};
+    chipInfo.ubSize = ubSize;
+    return chipInfo;
+}
+
+} // namespace
+
+TEST(BoundsCheck, simt_ub_bound_narrows_range)
+{
+    BoundsCheck boundsCheck(false);
+    boundsCheck.Init(MakeChipInfo(UB_TOTAL_SIZE));
+    constexpr uint64_t dcStart = 0x38000U;
+    boundsCheck.SetUbBound(dcStart);
+    EXPECT_EQ(boundsCheck.UbBound(), dcStart);
+
+    EXPECT_FALSE(boundsCheck.Check(AddressSpace::UB, dcStart - 4, 4, AccessType::READ).isError);
+    // 跨边界只上报越界字节
+    ErrorMsg msg = boundsCheck.Check(AddressSpace::UB, dcStart - 2, 4, AccessType::WRITE);
+    ASSERT_TRUE(msg.isError);
+    EXPECT_EQ(msg.auxData.nBadBytes, 2U);
+    msg = boundsCheck.Check(AddressSpace::UB, dcStart + 4, 1, AccessType::WRITE);
+    ASSERT_TRUE(msg.isError);
+    EXPECT_EQ(msg.auxData.badAddr.addr, dcStart + 4);
+    // 零长度访问按首字节判定
+    EXPECT_TRUE(boundsCheck.Check(AddressSpace::UB, dcStart, 0, AccessType::READ).isError);
+    EXPECT_TRUE(boundsCheck.HasOverlap(AddressSpace::UB, dcStart - 1, 2));
+    EXPECT_FALSE(boundsCheck.Contains(AddressSpace::UB, dcStart, 1));
+}
+
+TEST(BoundsCheck, ub_bound_none_keeps_chip_capacity)
+{
+    BoundsCheck boundsCheck(false);
+    boundsCheck.Init(MakeChipInfo(UB_TOTAL_SIZE));
+    boundsCheck.SetUbBound(UB_BOUND_NONE);   // 非 SIMT：沿用芯片容量
+    EXPECT_EQ(boundsCheck.UbBound(), UB_TOTAL_SIZE);
+    EXPECT_TRUE(boundsCheck.Check(AddressSpace::UB, UB_TOTAL_SIZE, 1, AccessType::READ).isError);
+
+    // SIMT 收窄值不会越过 Data Cache 起点上限
+    boundsCheck.SetUbBound(UB_PHYSICAL_BOUND + 1U);
+    EXPECT_EQ(boundsCheck.UbBound(), UB_PHYSICAL_BOUND);
+}
+
+TEST(BoundsCheck, ub_bound_ignored_in_discrete_mode)
+{
+    BoundsCheck boundsCheck(true);
+    boundsCheck.Init(MakeChipInfo(UB_TOTAL_SIZE));
+    ASSERT_FALSE(boundsCheck.Add(AddressSpace::UB, 0x10000, 0x1000).isError);
+    boundsCheck.SetUbBound(0x1000);
+    ASSERT_FALSE(boundsCheck.Check(AddressSpace::UB, 0x10000, 4, AccessType::READ).isError);
+    ASSERT_TRUE(boundsCheck.Check(AddressSpace::UB, 0x2000, 4, AccessType::READ).isError);
+}

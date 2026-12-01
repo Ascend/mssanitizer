@@ -607,6 +607,17 @@ struct DeviceInfoSummary {
     int32_t deviceId;
 };
 
+constexpr uint32_t UB_TOTAL_SIZE = 256U * 1024U;            // A5 UB 总容量
+constexpr uint32_t UB_DC_MAX_SIZE = 128U * 1024U;           // Data Cache 最大容量
+constexpr uint32_t UB_DC_MIN_SIZE = 32U * 1024U;            // Data Cache 最小容量
+// Data Cache 起点最高为 256KB - 32KB（meta type 7 已含编译器自留的 8KB）；离线与在线必须使用同一上界
+constexpr uint32_t UB_PHYSICAL_BOUND = UB_TOTAL_SIZE - UB_DC_MIN_SIZE;
+static_assert(UB_PHYSICAL_BOUND == 224U * 1024U, "SIMT UB 上界应为 224KB");
+
+/// 单次 launch 的 UB 检测边界（Host/Device 共用，两份定义须一致）
+/// 0 表示不收窄，调用方沿用芯片 UB 容量；非 0 时取值必然落在 [128KB, 224KB]
+constexpr uint32_t UB_BOUND_NONE = 0U;
+
 struct KernelSummary {
     uint64_t pcStartAddr;
     uint32_t blockDim;
@@ -614,6 +625,7 @@ struct KernelSummary {
     bool isKernelWithDBI;
     bool hasDebugLine;
     char kernelName[KERNEL_NAME_MAX];
+    uint32_t ubBound;                 // UB 检测边界；0 = 不收窄
 };
 
 struct BlockSummary {
@@ -807,7 +819,7 @@ struct PeerMemoryInfo {
     int32_t deviceId;
 };
 struct SimtInfo {
-    uint32_t ubDynamicSize{};
+    uint32_t ubBound{};               // 设备侧在线检测使用的 UB 边界；0 = 不收窄
 };
 
 struct OffsetInfo {

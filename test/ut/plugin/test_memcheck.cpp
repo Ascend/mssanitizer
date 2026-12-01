@@ -148,7 +148,6 @@ TEST(OnlineCheck, check_normal_simt_record_expect_success)
     uint64_t cacheSize = 10 * MB_TO_BYTES;
     std::vector<uint8_t> memInfo(cacheSize * blockDim, 0);
     RecordGlobalHead head{};
-    head.simtInfo.ubDynamicSize = 253952UL;
     head.checkParms.defaultcheck = true;
     head.checkParms.memcheck = true;
     RecordBlockHead blockHead{};
@@ -403,7 +402,6 @@ TEST(OnlineCheck, check_ub_read_within_physical_limit_expect_success)
     uint64_t cacheSize = 10 * MB_TO_BYTES;
     std::vector<uint8_t> memInfo(cacheSize * blockDim, 0);
     RecordGlobalHead head{};
-    head.simtInfo.ubDynamicSize = 0U;
     head.checkParms.defaultcheck = true;
     head.checkParms.memcheck = true;
     RecordBlockHead blockHead{};
@@ -434,7 +432,6 @@ TEST(OnlineCheck, check_ub_read_beyond_physical_limit_expect_error)
     uint64_t cacheSize = 10 * MB_TO_BYTES;
     std::vector<uint8_t> memInfo(cacheSize * blockDim, 0);
     RecordGlobalHead head{};
-    head.simtInfo.ubDynamicSize = 0U;
     head.checkParms.defaultcheck = true;
     head.checkParms.memcheck = true;
     RecordBlockHead blockHead{};
@@ -459,13 +456,13 @@ TEST(OnlineCheck, check_ub_read_beyond_physical_limit_expect_error)
     ASSERT_EQ(*recordTypePtr, RecordType::ONLINE_ERROR);
 }
 
-TEST(OnlineCheck, check_ub_read_within_small_ubDynamicSize_expect_success)
+TEST(OnlineCheck, check_ub_read_within_narrowed_bound_expect_success)
 {
     uint64_t blockDim = 1;
     uint64_t cacheSize = 10 * MB_TO_BYTES;
     std::vector<uint8_t> memInfo(cacheSize * blockDim, 0);
     RecordGlobalHead head{};
-    head.simtInfo.ubDynamicSize = 1024U;
+    head.simtInfo.ubBound = UB_DC_MAX_SIZE;
     head.checkParms.defaultcheck = true;
     head.checkParms.memcheck = true;
     RecordBlockHead blockHead{};

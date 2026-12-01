@@ -88,10 +88,15 @@ private:
     Range range_;
 };
 
+// UB 边界按 kernel 收窄为 [0, bound)，bound 由 Host 计算后下发
 class BoundsCheck {
 public:
     explicit BoundsCheck(bool localMemoryNeedAlloc = false);
     void Init(ChipInfo const &chipInfo, uint32_t ssbufSize = 0U);
+    // 按 kernel 设置 UB 边界；0 表示不收窄，沿用芯片 UB 容量
+    void SetUbBound(uint32_t ubBound);
+    // 当前 UB 边界（诊断/UT）
+    uint64_t UbBound() const;
     ErrorMsg Add(AddressSpace space, uint64_t addr, uint64_t size, uint32_t permission = Bounds::DEFAULT_PERMISSION);
     ErrorMsg Remove(AddressSpace space, uint64_t addr, uint64_t size);
     ErrorMsg SetPermission(AddressSpace space, uint64_t addr, uint64_t size, uint32_t permission);
@@ -103,6 +108,8 @@ public:
 
 private:
     bool localMemoryNeedAlloc_;
+    uint64_t ubSize_{};    // 平台物理 UB 容量，SetUbBound 的兜底边界
+    uint64_t ubBound_{};   // 当前 UB 检测边界（诊断/UT）
     std::unordered_map<AddressSpace, std::unique_ptr<Bounds>> bounds_;
 };
 

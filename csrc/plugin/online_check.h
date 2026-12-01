@@ -158,6 +158,9 @@ private:
     AICORE_FUNC_HEAD uint64_t GetSimtCallPc() const;
 
 private:
+    // A5 SIMT 可访问 UB 上限（与离线检测共用 record_defs.h 的常量，224KB），未收到有效布局时回退此值
+    static constexpr uint32_t UB_PHYSICAL_BOUND = Sanitizer::UB_PHYSICAL_BOUND;
+
     __gm__ uint8_t *memInfo_;
     __gm__ uint8_t *memInfoSimt_;
     __gm__ uint8_t *memInfoSimd_;
@@ -165,6 +168,7 @@ private:
     __gm__ SimtRecordBlockHead *simtBlockHead_;
     __gm__ RecordBlockHead *simdBlockHead_;
     uint32_t sortedLen_;                    // 已经排好序的内存长度
+    uint32_t ubBound_{UB_PHYSICAL_BOUND};   // UB 检测边界，由 simtInfo.ubBound 下发
     int16_t blockIdx_;
 #if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)) || defined(__BUILD_TESTS__)
     AICORE_FUNC_HEAD void ShadowMemoryCheck(AddrInfo const &addrInfo, ShadowMemoryOnline::AuxInfo &auxInfo);
@@ -185,6 +189,11 @@ AICORE_FUNC_HEAD void OnlineCheck::Init(__gm__ uint8_t *memInfo, __gm__ uint8_t 
     memInfoSimd_ = memInfoSimd;
     blockIdx_ = blockIdx;
     globalHead_ = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo);
+    // UB 边界：Host 已在 simtInfo.ubBound 中算好，设备侧直接使用，未下发时保持物理上限。
+    // 与离线 SetUbBound 保持同一接受条件：0 表示不收窄，超出物理上限的值同样不可信。
+    const uint32_t simtUbBound = globalHead_->simtInfo.ubBound;
+    ubBound_ = (simtUbBound != UB_BOUND_NONE && simtUbBound <= UB_PHYSICAL_BOUND) ?
+        simtUbBound : UB_PHYSICAL_BOUND;
     simtBlockHead_ = reinterpret_cast<__gm__ SimtRecordBlockHead *>(memInfoSimt_);
     simdBlockHead_ = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimd_);
 #if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)) || defined(__BUILD_TESTS__)
@@ -615,11 +624,10 @@ AICORE_FUNC_HEAD bool OnlineCheck::UbReadWriteCheck(AddrInfo const &addrInfo, ui
 
     uint64_t addr = addrInfo.addr;
     uint64_t size = addrInfo.size;
-    // 无论上层传的 ubDynamicSize 是多少，检测都固定使用 950 物理 UB 上限 253952（248KB，
-    // platform_config ub_size），与离线 UnionBounds(0, ubSize) 对齐。
-    // 栈上 __ubuf__ 数组由编译器在编译期分配，检测工具不跟踪其实际大小，
-    // 因此统一用物理上限做边界判定，避免上层传小 ubDynamicSize 时误报栈上 UB 访问。
-    constexpr uint32_t ubSize = 253952U; // 248KB
+    // 边界来源：Host 侧按本 kernel 的静态 UB + 动态 UB 算出的 Data Cache 起点
+    // （simtInfo.ubBound）。未下发有效边界时回退 A5 SIMT 可访问上限 224KB，
+    // 与离线 SIMT 分支的 UnionBounds(0, UB_PHYSICAL_BOUND) 保持同一口径。
+    const uint64_t ubSize = ubBound_;
     if (addr >= ubSize) {
         illegalSize = size;
     } else if (size > ubSize - addr) {

@@ -32,7 +32,7 @@ using namespace Sanitizer;
 namespace {
 constexpr uint64_t MAX_ADDRESS = std::numeric_limits<uint64_t>::max();
 // Existing physical UB model; these tests do not validate individual UB object sizes.
-constexpr uint64_t UB_LIMIT = 253952;
+constexpr uint64_t UB_LIMIT = UB_PHYSICAL_BOUND;
 constexpr uint64_t SIMT_STACK_LIMIT = 32768;
 constexpr uint32_t READ_WRITE = MSTX_MEM_PERMISSIONS_REGION_FLAGS_DEFAULT;
 
@@ -442,5 +442,30 @@ TEST(OnlineBounds, disabled_memcheck_emits_no_bounds_or_alignment_error)
         ExpectOnlineRecord(AddressSpace::PRIVATE, SIMT_STACK_LIMIT - 1, 8,
             DetailedDataType::B64, {}, write, false);
     }
+}
+
+TEST(OnlineBounds, ub_bound_is_accepted_with_same_rules_as_offline)
+{
+    const size_t simtOffset = sizeof(RecordGlobalHead) + sizeof(RecordBlockHead);
+    std::vector<uint8_t> buffer(simtOffset + sizeof(SimtRecordBlockHead) + 4096, 0);
+    auto head = reinterpret_cast<RecordGlobalHead *>(buffer.data());
+    *head = RecordGlobalHead{};
+    head->checkParms.memcheck = true;
+    head->supportSimt = true;
+    head->offsetInfo.simtErrorInfo.size = sizeof(SimtRecordBlockHead) + 4096;
+    auto block = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+    *block = RecordBlockHead{};
+    auto simt = reinterpret_cast<SimtRecordBlockHead *>(buffer.data() + simtOffset);
+
+    auto boundFor = [&](uint32_t bound) {
+        head->simtInfo.ubBound = bound;
+        OnlineCheck check;
+        check.Init(buffer.data(), reinterpret_cast<uint8_t *>(simt), reinterpret_cast<uint8_t *>(block), 0);
+        return check.ubBound_;
+    };
+
+    EXPECT_EQ(boundFor(0x38000U), 0x38000U);                           // 下发边界
+    EXPECT_EQ(boundFor(UB_BOUND_NONE), UB_PHYSICAL_BOUND);             // 0 表示不收窄
+    EXPECT_EQ(boundFor(UB_PHYSICAL_BOUND + 1U), UB_PHYSICAL_BOUND);
 }
 } // namespace

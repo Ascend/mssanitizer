@@ -361,6 +361,9 @@ bool AddressSanitizer::SetKernelInfo(KernelSummary const &kernelInfo)
     if (StreamsPrivateMemory() && shadowMemory_->IsReady()) {
         shadowMemory_->ResetPrivateMemory();
     }
+    // 按 kernel 应用 UB 边界（SIMT 收窄到 Data Cache 起点，0 表示沿用芯片 UB 容量）
+    boundsCheckRuntime_.SetUbBound(kernelInfo.ubBound);
+    boundsCheckDfx_.SetUbBound(kernelInfo.ubBound);
     pipelineReplayer_.Init(kernelInfo.kernelType, deviceType_, kernelInfo.blockDim);
     pipelineReplayer_.RegisterCallback([this](ReplayerCallbackType type, const SanEvent &event) {
         if (type == ReplayerCallbackType::MEMORY_EVENT) {
