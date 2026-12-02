@@ -50,6 +50,9 @@ enum class PacketType : uint32_t {
     GM_ADDR_OUT_OF_BOUND_RECORD,  // GM地址越界写记录
     PEER_ACCESS_RECORD, // ACL peerAccess 访存关系
     P2P_MAPPING_RECORD, // HCCL窗口的精确地址授权
+    KERNEL_REPORT_BEGIN, // 成功同步后的回传组，占据一个全局编号
+    KERNEL_REPORT_END, // 组内记录及辅助清理正常结束，无载荷
+    KERNEL_REPORT_ABORT, // 回传提前结束，记录不完整，无载荷
 
     // 用于server向client发送的消息
     IPC_RESPONSE = 3000,
@@ -60,7 +63,7 @@ enum class PacketType : uint32_t {
 
 struct PacketHead {
     PacketType type;
-    uint32_t reserved;
+    uint32_t groupSequence; // 普通包和组起点为0；组内包从1连续递增
     uint64_t orderId; // 业务包编号，Host PID 内所有设备连接共用
 };
 
@@ -93,18 +96,20 @@ public:
 public:
     Packet(void) : type_{PacketType::INVALID}, payload_{} { }
     Packet(Packet const &rhs)
-        : type_{rhs.type_}, orderId_{rhs.orderId_}, payload_{rhs.payload_}, binaryHolder_{rhs.binaryHolder_},
-          binaryBuffer_{rhs.binaryBuffer_} {
+        : type_{rhs.type_}, orderId_{rhs.orderId_}, groupSequence_{rhs.groupSequence_}, payload_{rhs.payload_},
+          binaryHolder_{rhs.binaryHolder_}, binaryBuffer_{rhs.binaryBuffer_} {
         /// 二进制载荷由 binaryHolder_ / binaryBuffer_ 持有，拷贝后重新绑定 buf 指针
         RebindBinary();
     }
     Packet(Packet &&rhs) noexcept
-        : type_{rhs.type_}, orderId_{rhs.orderId_}, payload_{rhs.payload_}, binaryHolder_{std::move(rhs.binaryHolder_)},
-          binaryBuffer_{std::move(rhs.binaryBuffer_)} {
+        : type_{rhs.type_}, orderId_{rhs.orderId_}, groupSequence_{rhs.groupSequence_}, payload_{rhs.payload_},
+          binaryHolder_{std::move(rhs.binaryHolder_)}, binaryBuffer_{std::move(rhs.binaryBuffer_)} {
         /// 所有权随 binaryHolder_ / binaryBuffer_ 转移，重新绑定 buf 指针；并将被移出对象的 buf 置空，避免悬垂
         RebindBinary();
         rhs.RebindBinary();
     }
+    // 无载荷的回传组控制包
+    explicit Packet(PacketType type) : type_{type}, payload_{} { }
     explicit Packet(DeviceInfoSummary const &summary) : type_{PacketType::DEVICE_SUMMARY}
     {
         payload_.deviceSummary = summary;
@@ -178,6 +183,7 @@ public:
     {
         std::swap(type_, rhs.type_);
         std::swap(orderId_, rhs.orderId_);
+        std::swap(groupSequence_, rhs.groupSequence_);
         std::swap(payload_, rhs.payload_);
         std::swap(binaryHolder_, rhs.binaryHolder_);
         std::swap(binaryBuffer_, rhs.binaryBuffer_);
@@ -190,6 +196,8 @@ public:
     }
     uint64_t GetOrderId() const { return orderId_; }
     void SetOrderId(uint64_t orderId) { orderId_ = orderId; }
+    uint32_t GetGroupSequence() const { return groupSequence_; }
+    void SetGroupSequence(uint32_t sequence) { groupSequence_ = sequence; }
     Payload const &GetPayload(void) const
     {
         return payload_;
@@ -204,6 +212,7 @@ private:
     PacketType type_;
     // 解析后的业务包号，随 Packet 拷贝或移动到按 PID 排序的队列中，供后续按顺序处理
     uint64_t orderId_{};
+    uint32_t groupSequence_{}; // 随包移动，用于同一全局位置内的流式排序
     Payload payload_;
     /// 二进制载荷的实际存储；payload_.binary.buf 指向其内部数据，随对象生命周期自动释放
     std::string binaryHolder_;

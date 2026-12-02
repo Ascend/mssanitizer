@@ -105,6 +105,6 @@ void ThreadManager::ThreadFinish()
 void ThreadManager::PostLog() const
 {
     PrintFileNames(FileMapping::Instance().GetFileMap());
-    SAN_INFO_LOG("Log ended at %s", log.GetRunningTime().c_str());
+    SAN_INFO_LOG("Log ended at %s", Log::GetLog()->GetRunningTime().c_str());
 }
 } // namespace Sanitizer
