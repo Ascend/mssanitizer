@@ -45,6 +45,9 @@ bool IsKnownPacketType(PacketType type) {
     case PacketType::GM_ADDR_OUT_OF_BOUND_RECORD:
     case PacketType::P2P_MAPPING_RECORD:
     case PacketType::PEER_ACCESS_RECORD:
+    case PacketType::KERNEL_REPORT_BEGIN:
+    case PacketType::KERNEL_REPORT_END:
+    case PacketType::KERNEL_REPORT_ABORT:
     case PacketType::IPC_RESPONSE:
     case PacketType::KERNEL_RECORD_RESPONSE:
         return true;
@@ -276,6 +279,10 @@ Packet MemCheckProtocol::GetPayLoad(PacketHead head) {
             return GetBinaryDataPacket<Packet::LogString>();
         case PacketType::GM_ADDR_OUT_OF_BOUND_RECORD:
             return GetTriviallyCopyable<GMAddrOutOfBoundRecord>();
+        case PacketType::KERNEL_REPORT_BEGIN:
+        case PacketType::KERNEL_REPORT_END:
+        case PacketType::KERNEL_REPORT_ABORT:
+            return Packet(head.type);
         case PacketType::INVALID:
         default:
             return Packet{};
@@ -303,6 +310,7 @@ Packet MemCheckProtocol::GetPacket(void)
     // 如果 Packet 解析成功则重置 head，下一次接收到数据后解析包头
     if (packet.GetType() != PacketType::INVALID) {
         packet.SetOrderId(head.orderId);
+        packet.SetGroupSequence(head.groupSequence);
         head.type = PacketType::INVALID;
     }
 

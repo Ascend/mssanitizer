@@ -16,6 +16,7 @@
 
 
 #include "log.h"
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -76,6 +77,31 @@ void Log::AppendBuff(const std::string &text)
     sLogBuff_ += text;
 }
 
+void Log::Write(const char *file, int line, const char *format, ...)
+{
+    std::lock_guard<std::mutex> guard(mtx_);
+    if (LogSize() >= MAX_LOG_FILE_SIZE * maxDebugLogSizeRate_) {
+        RotateLogFile();
+    }
+    if (fp_ == nullptr) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> buffGuard(sbuffMtx_);
+        if (!sLogBuff_.empty()) {
+            fprintf(fp_, "%s", sLogBuff_.c_str());
+            sLogBuff_.clear();
+        }
+    }
+    fprintf(fp_, "%s [%lu] [%s:%d] ", GetTimeStamp().c_str(), GetThreadId(), file, line);
+    va_list args;
+    va_start(args, format);
+    vfprintf(fp_, format, args);
+    va_end(args);
+    fputc('\n', fp_);
+    fflush(fp_);
+}
+
 Log::~Log()
 {
     if (fp_ != nullptr) {
@@ -92,6 +118,7 @@ Log *Log::GetLog()
 
 void Log::SetMaxDebugLogSizeRate(long rate)
 {
+    std::lock_guard<std::mutex> guard(mtx_);
     maxDebugLogSizeRate_ = rate;
 }
 
@@ -170,8 +197,11 @@ std::string Log::GetTimeStamp(void) const
     using namespace std::chrono;
     auto now = system_clock::now();
     std::time_t nowTime = system_clock::to_time_t(now);
-    char timeBuf[32];
-    std::strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", std::gmtime(&nowTime));
+    char timeBuf[32]{};
+    std::tm utc{};
+    if (gmtime_r(&nowTime, &utc) != nullptr) {
+        std::strftime(timeBuf, sizeof(timeBuf), "%Y-%m-%d %H:%M:%S", &utc);
+    }
     return "[" + std::string(timeBuf) + "]" ;
 }
 

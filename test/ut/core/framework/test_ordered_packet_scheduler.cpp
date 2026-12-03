@@ -20,6 +20,7 @@
 #include <chrono>
 #include <future>
 #include <vector>
+#include <sstream>
 
 #include "ordered_packet_scheduler.h"
 #include "runtime_context.h"
@@ -27,6 +28,84 @@
 #include "address_sanitizer/address_sanitizer.h"
 
 using namespace Sanitizer;
+
+// 测试场景：仅保护区越界的组内告警晚于末块到达，随后执行无错误 kernel
+// 测试预期：真实告警先于当前错误摘要，下一 kernel 摘要不继承该错误
+TEST(OrderedPacketScheduler, GuardReportPrecedesKernelSummaryAndDoesNotPolluteNextKernel) {
+    Config config{.defaultCheck = true, .memCheck = true};
+    std::stringstream output;
+    Checker checker(config, false);
+    checker.SetDetectionInfo(LogLv::WARN, output);
+    OrderedPacketScheduler scheduler([&](OrderedPacketScheduler::Job &job) {
+        auto &context = RuntimeContext::Instance();
+        switch (job.packet.GetType()) {
+            case PacketType::DEVICE_SUMMARY:
+                context.deviceSummary_ = job.packet.GetPayload().deviceSummary;
+                checker.SetDeviceInfo(context.deviceSummary_);
+                break;
+            case PacketType::KERNEL_SUMMARY:
+                context.kernelSummary_ = job.packet.GetPayload().kernelSummary;
+                context.kernelNameDisplay = context.kernelSummary_.kernelName;
+                checker.SetKernelInfo(context.kernelSummary_);
+                break;
+            case PacketType::GM_ADDR_OUT_OF_BOUND_RECORD: {
+                SanitizerRecord guard{};
+                guard.version = RecordVersion::MEMORY_RECORD;
+                guard.payload.memoryRecord.type = MemOpType::GM_ADDR_OUT_OF_BOUND;
+                guard.payload.memoryRecord.gmAddrOutOfBoundsRecord = job.packet.GetPayload().gmAddrOutOfBoundRecord;
+                checker.Do(guard);
+                break;
+            }
+            case PacketType::KERNEL_RECORD: {
+                SanitizerRecord finish{};
+                finish.version = RecordVersion::KERNEL_RECORD;
+                finish.payload.kernelRecord.recordType = RecordType::KERNEL_FINISH;
+                finish.payload.kernelRecord.blockType = BlockType::AIVEC;
+                checker.Do(std::vector<SanitizerRecord>{finish});
+                break;
+            }
+            default:
+                break;
+        }
+    }, [](const OrderedPacketScheduler::Job &job) {
+        return job.checker->CaptureMemcheckCompletion();
+    });
+    auto submit = [&](uint64_t id, uint32_t sequence, Packet packet) {
+        packet.SetOrderId(id);
+        packet.SetGroupSequence(sequence);
+        scheduler.Submit({816, std::this_thread::get_id(), &checker, std::move(packet), {}});
+    };
+    DeviceInfoSummary device{};
+    device.device = DeviceType::ASCEND_910B1;
+    device.deviceId = 0;
+    submit(1, 0, Packet(device));
+    KernelSummary kernel{};
+    kernel.kernelType = KernelType::AIVEC;
+    kernel.blockDim = 1;
+    strcpy_s(kernel.kernelName, sizeof(kernel.kernelName), "guard_only");
+    submit(2, 0, Packet(kernel));
+    submit(3, 0, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    submit(3, 2, Packet(PacketType::KERNEL_RECORD, "finish"));
+    submit(3, 1, Packet(GMAddrOutOfBoundRecord{0x1000, 256, 0x1100, 4}));
+    submit(3, 3, Packet(PacketType::KERNEL_REPORT_END));
+    strcpy_s(kernel.kernelName, sizeof(kernel.kernelName), "clean_next");
+    submit(4, 0, Packet(kernel));
+    submit(5, 0, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    submit(5, 1, Packet(PacketType::KERNEL_RECORD, "finish"));
+    submit(5, 2, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler.Finish();
+    checker.Finish();
+    const auto text = output.str();
+    const auto error = text.find("ERROR: illegal write of size 4");
+    const auto summary = text.find("kernel guard_only. See all detected errors above.");
+    const auto clean = text.find("kernel clean_next. No error detected.");
+    ASSERT_NE(error, std::string::npos);
+    ASSERT_NE(summary, std::string::npos);
+    ASSERT_NE(clean, std::string::npos);
+    EXPECT_LT(error, summary);
+    EXPECT_LT(summary, clean);
+    EXPECT_EQ(text.find("kernel guard_only. No error detected."), std::string::npos);
+}
 
 TEST(OrderedPacketScheduler, ReordersTwoConnectionsWithinOneProcess) {
     Config config{};
@@ -441,4 +520,268 @@ TEST(OrderedPacketScheduler, RejectsP2PRevocationWithoutScope) {
     const auto errors = testing::internal::GetCapturedStderr();
     EXPECT_NE(errors.find("invalid P2P mapping record"), std::string::npos);
     EXPECT_EQ(dispatched, (std::vector<uint64_t>{1}));
+}
+
+namespace {
+// 使用真实排序入口和可控消费者完成点，精确模拟多连接的回传交错
+class KernelReportSchedulerTest : public testing::Test {
+protected:
+    Config config{};
+    Checker owner{config, false};
+    Checker accessor{config, false};
+    std::mutex mutex;
+    std::promise<void> initialized;
+    std::vector<std::pair<uint64_t, uint32_t>> dispatched;
+    std::unique_ptr<OrderedPacketScheduler> scheduler;
+    std::function<void(const Packet &)> onDispatch;
+    std::function<std::shared_future<void>(const Packet &)> onCompletion;
+
+    void SetUp() override {
+        scheduler.reset(new OrderedPacketScheduler([this](OrderedPacketScheduler::Job &job) {
+            if (job.packet.GetType() == PacketType::DEVICE_SUMMARY) {
+                RuntimeContext::Instance().deviceSummary_ = job.packet.GetPayload().deviceSummary;
+            }
+            if (onDispatch) { onDispatch(job.packet); }
+            std::lock_guard<std::mutex> lock(mutex);
+            dispatched.emplace_back(job.packet.GetOrderId(), job.packet.GetGroupSequence());
+        }, [this](const OrderedPacketScheduler::Job &job) {
+            if (job.packet.GetOrderId() == 3) {
+                // 初始化包的回调已不再读取测试处理函数后，才允许用例安装处理函数
+                std::promise<void> ready;
+                ready.set_value();
+                initialized.set_value();
+                return ready.get_future().share();
+            }
+            if (onCompletion) { return onCompletion(job.packet); }
+            std::promise<void> done;
+            done.set_value();
+            return done.get_future().share();
+        }));
+        DeviceInfoSummary a{}, b{};
+        a.deviceId = 0;
+        b.deviceId = 1;
+        Submit(1, 0, true, Packet(a));
+        Submit(2, 0, false, Packet(b));
+        Submit(3, 0, false, Packet(PeerAccessRecord{1, 0, PeerAccessOp::ENABLE}));
+        ASSERT_EQ(initialized.get_future().wait_for(std::chrono::seconds(3)), std::future_status::ready);
+    }
+
+    void Submit(uint64_t id, uint32_t sequence, bool fromOwner, Packet packet) {
+        packet.SetOrderId(id);
+        packet.SetGroupSequence(sequence);
+        scheduler->Submit({815, fromOwner ? std::thread::id{} : std::this_thread::get_id(),
+            fromOwner ? &owner : &accessor, std::move(packet), {}});
+    }
+    HostMemRecord Memory(MemOpType type, MemInfoSrc source = MemInfoSrc::BYPASS) {
+        HostMemRecord record{};
+        record.type = type;
+        record.infoSrc = source;
+        return record;
+    }
+};
+}
+
+// 测试场景：FREE 先到，旧 launch 的辅助登记和指令块晚到且局部顺序交错
+// 测试预期：整组在 FREE 前按局部号处理，后续新访问仍在 FREE 后处理
+TEST_F(KernelReportSchedulerTest, LateBlocksAndAuxiliaryRecordsPrecedeFree) {
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    Submit(6, 0, false, Packet(PacketType::KERNEL_RECORD, "new-launch"));
+    Submit(4, 3, false, Packet(PacketType::KERNEL_RECORD, "old-launch"));
+    Submit(4, 1, false, Packet(Memory(MemOpType::MALLOC)));
+    Submit(4, 4, false, Packet(Memory(MemOpType::FREE)));
+    Submit(4, 2, false, Packet(Memory(MemOpType::STORE)));
+    Submit(4, 5, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_EQ(dispatched, (std::vector<std::pair<uint64_t, uint32_t>>{
+        {1, 0}, {2, 0}, {3, 0}, {4, 1}, {4, 2}, {4, 3}, {4, 4}, {5, 0}, {6, 0}}));
+}
+
+// 测试场景：EXTRA 参数登记与初始化、指令块和清理交错到达，真实 Host FREE 提前到达
+// 测试预期：保留 EXTRA 来源，按 MALLOC、STORE、指令块、FREE 回放后才处理真实 Host FREE
+TEST_F(KernelReportSchedulerTest, ExtraRecordsKeepSourceAndPrecedeKernelAndHostFree) {
+    std::vector<MemOpType> operations;
+    onDispatch = [&](const Packet &packet) {
+        if (packet.GetType() == PacketType::MEMORY_RECORD && packet.GetGroupSequence() != 0) {
+            const auto &record = packet.GetPayload().hostMemRecord;
+            EXPECT_EQ(record.infoSrc, MemInfoSrc::EXTRA);
+            operations.push_back(record.type);
+        } else if (packet.GetType() == PacketType::KERNEL_RECORD) {
+            EXPECT_EQ(operations, (std::vector<MemOpType>{MemOpType::MALLOC, MemOpType::STORE}));
+        }
+    };
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    Submit(4, 3, false, Packet(PacketType::KERNEL_RECORD, "extra-parameter-access"));
+    Submit(4, 4, false, Packet(Memory(MemOpType::FREE, MemInfoSrc::EXTRA)));
+    Submit(4, 2, false, Packet(Memory(MemOpType::STORE, MemInfoSrc::EXTRA)));
+    Submit(4, 1, false, Packet(Memory(MemOpType::MALLOC, MemInfoSrc::EXTRA)));
+    Submit(4, 5, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_EQ(operations, (std::vector<MemOpType>{MemOpType::MALLOC, MemOpType::STORE, MemOpType::FREE}));
+    EXPECT_EQ(dispatched,
+        (std::vector<std::pair<uint64_t, uint32_t>>{{1, 0}, {2, 0}, {3, 0}, {4, 1}, {4, 2}, {4, 3}, {4, 4}, {5, 0}}));
+}
+
+// 测试场景：末块处理会回复发送端，发送端收到回执后才发送 END
+// 测试预期：不等待 END 即派发末块；END 后的 FREE 仍等待真实消费者完成
+TEST_F(KernelReportSchedulerTest, StreamsLastBlockBeforeEndAndWaitsForConsumption) {
+    std::promise<void> blockDispatched, consumed, freeDispatched;
+    auto blockFuture = blockDispatched.get_future();
+    auto consumedFuture = consumed.get_future().share();
+    auto freeFuture = freeDispatched.get_future();
+    onDispatch = [&](const Packet &packet) {
+        if (packet.GetType() == PacketType::KERNEL_RECORD) { blockDispatched.set_value(); }
+        if (packet.GetOrderId() == 5) { freeDispatched.set_value(); }
+    };
+    onCompletion = [&](const Packet &packet) {
+        if (packet.GetType() == PacketType::KERNEL_RECORD) { return consumedFuture; }
+        std::promise<void> ready;
+        ready.set_value();
+        return ready.get_future().share();
+    };
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "last-block"));
+    EXPECT_EQ(blockFuture.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_END));
+    EXPECT_EQ(freeFuture.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    consumed.set_value();
+    scheduler->Finish();
+    EXPECT_EQ(freeFuture.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+}
+
+// 测试场景：两个设备的回传组交错到达，较晚组先收齐
+// 测试预期：全局号仍决定两组先后，组内号不会成为第二套全局顺序
+TEST_F(KernelReportSchedulerTest, InterleavedGroupsKeepGlobalOrder) {
+    Submit(5, 0, true, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(5, 1, true, Packet(PacketType::KERNEL_RECORD, "later"));
+    Submit(5, 2, true, Packet(PacketType::KERNEL_REPORT_END));
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "earlier"));
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_EQ(dispatched, (std::vector<std::pair<uint64_t, uint32_t>>{
+        {1, 0}, {2, 0}, {3, 0}, {4, 1}, {5, 1}}));
+}
+
+// 测试场景：回拷提前返回，连接正常并发送 ABORT，随后还有普通 Host 记录
+// 测试预期：打印检测不完整，结束当前组并允许后号记录处理
+TEST_F(KernelReportSchedulerTest, AbortReportsIncompleteAndClosesGroup) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "partial"));
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_ABORT));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("kernel report aborted"), std::string::npos);
+    EXPECT_EQ(dispatched.back(), std::make_pair(uint64_t{5}, uint32_t{0}));
+}
+
+// 测试场景：进程收尾时活动组缺少 END 或一个局部序号
+// 测试预期：报告不完整并停止，不越过缺失位置派发后号 FREE
+TEST_F(KernelReportSchedulerTest, MissingSequenceAtFinishDoesNotReleaseLaterPackets) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_END));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("missing orderId"), std::string::npos);
+    EXPECT_EQ(dispatched.size(), 3);
+}
+
+// 测试场景：另一连接伪用活动组的局部编号
+// 测试预期：拒绝派发该记录并报告连接归属不匹配
+TEST_F(KernelReportSchedulerTest, RejectsGroupDataFromAnotherConnection) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, true, Packet(PacketType::KERNEL_RECORD, "wrong-device"));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("connection mismatch"), std::string::npos);
+    EXPECT_EQ(dispatched.size(), 3);
+}
+
+// 测试场景：真实 ACL FREE 尝试使用组内序号，随后合法组包使用同一序号
+// 测试预期：真实 Host 事件不能借用组号；合法回传仍能结束
+TEST_F(KernelReportSchedulerTest, RejectsRealHostEventsInsideGroup) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, false, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("invalid or duplicate"), std::string::npos);
+    EXPECT_EQ(dispatched.size(), 3);
+}
+
+// 测试场景：真实跨设备范围在旧组回传前收到 FREE，新访问在 FREE 后到达
+// 测试预期：旧组访问真实范围合法，FREE 后的新访问仍由地址检查器报非法读取
+TEST_F(KernelReportSchedulerTest, RealPeerRangeIsValidForOldGroupAndInvalidAfterFree) {
+    auto &manager = PeerAccessManager::Instance();
+    manager.Clear();
+    const auto savedPid = RuntimeContext::Instance().pid_;
+    RuntimeContext::Instance().pid_ = 815;
+    AddressSanitizer target, source;
+    DeviceInfoSummary info{};
+    info.device = DeviceType::ASCEND_910B1;
+    Config checks{.defaultCheck = true, .memCheck = true};
+    info.deviceId = 0;
+    ASSERT_TRUE(target.SetDeviceInfo(info, checks));
+    info.deviceId = 1;
+    ASSERT_TRUE(source.SetDeviceInfo(info, checks));
+    auto memoryRecord = [](MemOpType type) {
+        SanitizerRecord record{};
+        record.version = RecordVersion::MEMORY_RECORD;
+        record.payload.memoryRecord.type = type;
+        record.payload.memoryRecord.infoSrc = MemInfoSrc::ACL;
+        record.payload.memoryRecord.dstSpace = AddressSpace::GM;
+        record.payload.memoryRecord.dstAddr = 0x1000;
+        record.payload.memoryRecord.memSize = 16;
+        return record;
+    };
+    target.CheckRecordBeforeProcess(memoryRecord(MemOpType::MALLOC));
+    ASSERT_TRUE(manager.Apply(815, {1, 0, PeerAccessOp::ENABLE}));
+    std::string messages;
+    source.RegisterNotifyFunc([&](LogLv const &, SanitizerBase::MSG_GEN &&gen) { messages += gen().message; });
+    std::vector<bool> illegal;
+    onDispatch = [&](const Packet &packet) {
+        if (packet.GetType() == PacketType::KERNEL_RECORD) {
+            messages.clear();
+            source.CheckRecordBeforeProcess(memoryRecord(MemOpType::LOAD));
+            illegal.push_back(messages.find("illegal read") != std::string::npos);
+        } else if (packet.GetOrderId() == 5) {
+            target.CheckRecordBeforeProcess(memoryRecord(MemOpType::FREE));
+        }
+    };
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(5, 0, true, Packet(Memory(MemOpType::FREE, MemInfoSrc::ACL)));
+    Submit(6, 0, false, Packet(PacketType::KERNEL_RECORD, "new-access"));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "old-access"));
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_EQ(illegal, (std::vector<bool>{false, true}));
+    RuntimeContext::Instance().pid_ = savedPid;
+}
+
+// 测试场景：组已收到全部现有块，进程结束时没有任何待派发包但缺 END
+// 测试预期：仍识别为未结束的组，不能因 pending 为空当作完整回传
+TEST_F(KernelReportSchedulerTest, OpenGroupWithoutPendingPacketsIsIncomplete) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "partial"));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("missing orderId"), std::string::npos);
+    EXPECT_EQ(dispatched.back(), std::make_pair(uint64_t{4}, uint32_t{1}));
+}
+
+// 测试场景：同一局部序号被重复提交，结束标记随后到达
+// 测试预期：重复包只报错一次，不重复消费原记录，合法组可以结束
+TEST_F(KernelReportSchedulerTest, DuplicateLocalSequenceIsNotDispatchedTwice) {
+    testing::internal::CaptureStderr();
+    Submit(4, 0, false, Packet(PacketType::KERNEL_REPORT_BEGIN));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "one"));
+    Submit(4, 1, false, Packet(PacketType::KERNEL_RECORD, "duplicate"));
+    Submit(4, 2, false, Packet(PacketType::KERNEL_REPORT_END));
+    scheduler->Finish();
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("invalid or duplicate"), std::string::npos);
+    EXPECT_EQ(dispatched.size(), 4);
 }
