@@ -59,6 +59,33 @@ target_compile_options(${smoke_testcase}_npu PRIVATE
 
 根据提示修改--cache-size值，并重新启动算子，进行异常检测。
 
+> [!NOTE]
+>
+> `--cache-size` 参数的取值范围为 **1~8192**（单位：MB），上限 8192 是单核 GM 的最大可用内存（8GB）。默认值为 100MB/块。
+
+## 文件映射超过1GB时报告中源文件名不可用
+
+**问题现象**
+
+使用 msSanitizer 进行检测时，日志中出现如下 WARN 信息：
+
+```
+[WARN] File mapping size greater than limit, the source file name in the report will be unavailable.
+```
+
+同时，异常报告中的源代码文件名显示为 `<unknown>`，行号显示为 `0`。
+
+**原因分析**
+
+算子编译插桩阶段，msSanitizer 会在算子二进制的 `.init_array_sanitizer_file_mapping` 段中写入源文件名到指令地址的映射表，用于运行时解析异常报告中的文件名和行号。
+
+当算子规模过大导致该段大小超过 **1GB** 时，工具为避免 OOM 主动放弃加载该映射表，仅打印 WARN 日志（旧版本为 INFO 级别，用户不易察觉）。此时工具仍可正常执行内存检测逻辑，只是异常报告中不再提供源文件名和行号信息。
+
+**解决方案**
+
+- 正常情况下算子的文件映射段远小于 1GB，出现该 WARN 说明算子规模极大，**不属于工具缺陷，也无需修改工具代码**。
+- 若必须获取文件名和行号，可对算子进行拆分，或将部分核函数独立编译以减小单个算子的插桩规模。
+
 ## PyTorch场景下内存检测结果不准确或出现多核踩踏误报
 
 **问题现象**
@@ -78,7 +105,7 @@ export PYTORCH_NO_NPU_MEMORY_CACHING=1
 ```
 
 > [!NOTE]
-> 
+>
 > Triton算子调用场景同样会使用PyTorch创建Tensor，也需设置此环境变量和`TRITON_ALWAYS_COMPILE=1`以保证检测有效性。
 
 ## 不添加编译选项与添加编译选项的检测范围有何区别
@@ -101,7 +128,7 @@ export PYTORCH_NO_NPU_MEMORY_CACHING=1
 建议先用不添加编译选项的方式快速定位异常算子，再添加编译选项对异常算子进行全量检测。
 
 > [!NOTE]
-> 
+>
 > 不添加编译选项时算子的优化等级需为`-O2`，并保证算子链接阶段增加`-q`选项保留符号重定位信息，否则检测功能可能失效。该方式不适用于Atlas推理系列产品，且仅适用于算子内核调用场景。
 
 ## 四种检测工具的使用顺序建议
@@ -184,7 +211,7 @@ make -j$(nproc)
    ```
 
    > [!NOTE]
-   > 
+   >
    > 若环境不允许联网，请先在可联网的环境下载该脚本后拷贝到目标设备。若执行命令无响应或出现连接失败、SSL证书错误等问题，请参见[FAQ](https://www.hiascend.com/developer/blog/details/02176213671719317003)。
 
 2. 执行卸载：
