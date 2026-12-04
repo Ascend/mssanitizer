@@ -1113,15 +1113,16 @@ std::ostream &operator<<(std::ostream &os, MemInfoSrc memInfoSrc)
 std::ostream &operator<<(std::ostream &os, MemInfoDesc memInfoDesc)
 {
     static const std::map<MemInfoDesc, std::string> MEM_INFO_DEC_MAP = {
-        {MemInfoDesc::DEFAULT,                 "default"},
-        {MemInfoDesc::INPUT,                   "input_"},
-        {MemInfoDesc::TILING,                  "tiling"},
-        {MemInfoDesc::DOUBLE_PTR,              "double_ptr_"},
-        {MemInfoDesc::HCCL_MC2_CONTEXT,        "hccl_mc2_context"},
-        {MemInfoDesc::SECTION,                 "section"},
-        {MemInfoDesc::IPC_MEMORY,              "ipc_memory"},
-        {MemInfoDesc::OVERFLOW_ADDR,           "overflow_addr"},
-        {MemInfoDesc::PARA_BASE,               "para_base"},
+        {MemInfoDesc::DEFAULT, "default"},
+        {MemInfoDesc::INPUT, "input_"},
+        {MemInfoDesc::TILING, "tiling"},
+        {MemInfoDesc::DOUBLE_PTR, "double_ptr_"},
+        {MemInfoDesc::HCCL_MC2_CONTEXT, "hccl_mc2_context"},
+        {MemInfoDesc::SECTION, "section"},
+        {MemInfoDesc::IPC_MEMORY, "ipc_memory"},
+        {MemInfoDesc::OVERFLOW_ADDR, "overflow_addr"},
+        {MemInfoDesc::PARA_BASE, "para_base"},
+        {MemInfoDesc::REGISTER_MAPPING, "register_mapping"},
     };
 
     return FormatEnum(os, MEM_INFO_DEC_MAP, memInfoDesc, "MemInfoDesc");

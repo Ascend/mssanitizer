@@ -1406,6 +1406,7 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
         for (size_t i = before; i < events.size(); ++i) {
             events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM;
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
+            events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
         auto event1 = event;
         before = events.size();
@@ -1413,6 +1414,7 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
         for (size_t i = before; i < events.size(); ++i) {
             events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM + 1;
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
+            events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
     } else {
         size_t before = events.size();
@@ -1421,6 +1423,7 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
             events[i].eventInfo.memInfo.dstCoreId =
                 event.loc.coreId * C220_VEC_SUB_BLOCKDIM + movFpRecord.subVecBlockId;
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
+            events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
     }
 
@@ -3918,6 +3921,12 @@ static void AddMemEventForMovL1Ub(std::vector<SanEvent> &events, const KernelRec
     memInfo.opType = AccessType::WRITE;
     memInfo.addr = movL1UbRecord.dst;
     memInfo.repeatStride = movL1UbRecord.lenBurst + movL1UbRecord.dstGap;
+    // 只有 L1_TO_UB（AIC->AIV）的方向才存在dst的subBlock
+    if (recordMemType == RecordType::MOV_L1_TO_UB && record.blockType == BlockType::AICUBE) {
+        memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM + movL1UbRecord.ubDestId;
+        memInfo.dstBlockType = BlockType::AIVEC;
+        memInfo.hasDstCoreId = true;
+    }
     AlignChecker::Instance().CheckAlign(event, recordMemType);
     events.emplace_back(event);
 }

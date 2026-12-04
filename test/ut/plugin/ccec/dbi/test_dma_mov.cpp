@@ -354,6 +354,7 @@ TEST(DbiDmaMovInstructions, set_l1_2d_b32)
 
 void SetL1toUbMovL1UBRecord(const Sanitizer::MovL1UBRecord *record, uint64_t &config0)
 {
+    SetConfByUint<0, 0>(config0, record->ubDestId);
     SetConfByUint<15, 4>(config0, record->nBurst);
     SetConfByUint<31, 16>(config0, record->lenBurst);
     SetConfByUint<47, 32>(config0, record->srcGap);
@@ -381,6 +382,7 @@ TEST(DbiDmaMovInstructions, copy_l1_to_ub_expect_get_correct_records)
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_L1_TO_UB>(ptr, record));
 
     record = CreateRandomMovL1UBRecord<MemType::L1, MemType::UB>();
+    record.ubDestId = 1;
     SetL1toUbMovL1UBRecord(&record, config0);
     __sanitizer_report_copy_cbuf_to_ubuf(memInfo.data(),
         record.location.pc,
