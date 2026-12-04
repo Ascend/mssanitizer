@@ -1530,3 +1530,17 @@ TEST(RecordFormat, format_mstx_record_all_interface_types_expect_no_crash)
 }
 
 }
+
+// 验证寄存器映射在真实内存记录中的可读标签，防止枚举映射遗漏。
+TEST(RecordFormat, format_register_mapping_memory_record)
+{
+    MemOpRecord record{};
+    record.infoSrc = MemInfoSrc::BYPASS;
+    record.infoDesc = MemInfoDesc::REGISTER_MAPPING;
+    record.type = MemOpType::MALLOC;
+    record.dstAddr = 0x1000;
+    record.memSize = 32;
+    std::stringstream ss;
+    ss << record;
+    EXPECT_NE(ss.str().find("memInfoDesc:register_mapping, memInfoSrc:BYPASS"), std::string::npos);
+}

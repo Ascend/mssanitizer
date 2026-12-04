@@ -2205,6 +2205,7 @@ enum class MemInfoDesc : uint8_t {
     IPC_MEMORY,                 // IPCg共享内存
     OVERFLOW_ADDR,              // overflow地址信息
     PARA_BASE,                  // para_base地址信息
+    REGISTER_MAPPING,
 };
 
 /// 内存操作发生的位置
