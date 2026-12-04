@@ -1726,11 +1726,9 @@ AICORE_FUNC_HEAD void RecordScalarRedAndAtomEvent(EXTRA_PARAMS_DEC, uint64_t add
     recorder.DumpRecord<recordType>(record);
 }
 
-template<MemType srcMemType, MemType dstMemType, RecordType recordType>
-AICORE_FUNC_HEAD void RecordDmaMovL1OrUbEvent(EXTRA_PARAMS_DEC, uint64_t dst,
-                                         uint64_t src, uint16_t nBurst, uint16_t lenBurst,
-                                         uint16_t srcGap, uint16_t dstGap)
-{
+template <MemType srcMemType, MemType dstMemType, RecordType recordType>
+AICORE_FUNC_HEAD void RecordDmaMovL1OrUbEvent(EXTRA_PARAMS_DEC, uint64_t dst, uint64_t src, uint16_t nBurst,
+    uint16_t lenBurst, uint16_t srcGap, uint16_t dstGap, uint8_t ubDestId = 0) {
     if (InvalidMemInfo(memInfo)) {
         return;
     }
@@ -1745,6 +1743,7 @@ AICORE_FUNC_HEAD void RecordDmaMovL1OrUbEvent(EXTRA_PARAMS_DEC, uint64_t dst,
     record.dstGap = dstGap;
     record.srcMemType = srcMemType;
     record.dstMemType = dstMemType;
+    record.ubDestId = ubDestId;
     record.location.blockId = blockIdx;
 #if !defined(BUILD_DYNAMIC_PROBE)
     record.location.fileNo = fileNo;
@@ -1766,8 +1765,8 @@ AICORE_FUNC_HEAD void RecordDmaMovL2UBEvent(EXTRA_PARAMS_DEC, uint64_t dst,
     uint16_t srcGap = (config >> 32) & 0xFFFF;
     uint16_t dstGap = (config >> 48) & 0xFFFF;
 
-    RecordDmaMovL1OrUbEvent<srcMemType, dstMemType, RecordType::MOV_L1_TO_UB>(EXTRA_PARAMS, dst, src, nBurst, lenBurst, srcGap,
-                                              dstGap);
+    RecordDmaMovL1OrUbEvent<srcMemType, dstMemType, RecordType::MOV_L1_TO_UB>(
+        EXTRA_PARAMS, dst, src, nBurst, lenBurst, srcGap, dstGap, ubDestId);
 }
 
 template<MemType srcMemType, MemType dstMemType>

@@ -909,6 +909,10 @@ bool MemEventChecker::IsMemSpaceOverlap(const MemEvent &op1, const MemEvent &op2
     EventIdxInfo &idxInfo1, EventIdxInfo &idxInfo2) const
 {
     if (!op1.isDynamic && !op2.isDynamic) {
+        if (IsAscend95(deviceType_) && op1.memInfo.memType == MemType::UB && op2.memInfo.memType == MemType::UB &&
+            op1.memInfo.hasDstCoreId && op2.memInfo.hasDstCoreId && op1.memInfo.dstCoreId != op2.memInfo.dstCoreId) {
+            return false;
+        }
         return IsMemoryOverlap(op1.memInfo, op2.memInfo);
     } else if (!op1.isDynamic && op2.isDynamic) {
         return IsMemoryOverlap(op1.memInfo, op2.dynamicMemInfo, idxInfo2);

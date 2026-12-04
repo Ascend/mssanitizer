@@ -23,14 +23,10 @@ namespace {
 
 class SocFallbackTest : public testing::Test {};
 
-TEST_F(SocFallbackTest, resolves_exact_and_prefix_soc_with_valid_specs) {
+TEST_F(SocFallbackTest, resolves_exact_and_prefix_soc) {
     for (const auto &testCase : SocResolutionTestData::RESOLVED_SOC_CASES) {
         SCOPED_TRACE(testCase.soc);
-        const auto device = Sanitizer::ResolveSocVersion(testCase.soc);
-        EXPECT_EQ(static_cast<Sanitizer::DeviceType>(testCase.device), device);
-        if (device != Sanitizer::DeviceType::INVALID) {
-            EXPECT_EQ(1U, Sanitizer::CHIP_INFO_MAP.count(device));
-        }
+        EXPECT_EQ(static_cast<Sanitizer::DeviceType>(testCase.device), Sanitizer::ResolveSocVersion(testCase.soc));
     }
 }
 

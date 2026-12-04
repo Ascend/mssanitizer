@@ -1895,7 +1895,8 @@ struct MovL1UBRecord {
             (this->srcGap == record.srcGap) &&
             (this->dstGap == record.dstGap) &&
             (this->dstMemType == record.dstMemType) &&
-            (this->srcMemType == record.srcMemType);
+            (this->srcMemType == record.srcMemType) &&
+            (this->ubDestId == record.ubDestId);
     }
     uint64_t dst;
     uint64_t src;
@@ -1906,6 +1907,7 @@ struct MovL1UBRecord {
     uint16_t dstGap;
     MemType dstMemType;
     MemType srcMemType;
+    uint8_t ubDestId;
 };
 
 struct LoadImageRecord {

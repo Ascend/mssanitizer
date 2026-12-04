@@ -3983,12 +3983,15 @@ TEST_F(TestRecordParse, parse_record_copy_cbuf_to_ubuf_expect_success)
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
     KernelRecord& record = sanitizerRecord.payload.kernelRecord;
     record.recordType = RecordType::MOV_L1_TO_UB;
+    record.blockType = BlockType::AICUBE;
     auto &movL1UbRecord = record.payload.movL1UbRecord;
     movL1UbRecord.srcMemType = MemType::L1;
     movL1UbRecord.dstMemType = MemType::UB;
     CreateL1OrUbMovL1UbRecord(movL1UbRecord);
+    movL1UbRecord.location.blockId = 2;
+    movL1UbRecord.ubDestId = 1;
     RecordParse::Parse(sanitizerRecord, events);
-    ASSERT_TRUE(events.size() != 0);
+    ASSERT_EQ(events.size(), 2U);
     // 读事件
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].eventInfo.memInfo.addr, 0x200);
@@ -3998,6 +4001,7 @@ TEST_F(TestRecordParse, parse_record_copy_cbuf_to_ubuf_expect_success)
     ASSERT_EQ(events[0].eventInfo.memInfo.repeatTimes, 16);
     ASSERT_EQ(events[0].eventInfo.memInfo.repeatStride, 64);
     ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_FALSE(events[0].eventInfo.memInfo.hasDstCoreId);
     // 写事件
     ASSERT_EQ(events[1].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[1].eventInfo.memInfo.addr, 0x100);
@@ -4007,6 +4011,10 @@ TEST_F(TestRecordParse, parse_record_copy_cbuf_to_ubuf_expect_success)
     ASSERT_EQ(events[1].eventInfo.memInfo.repeatTimes, 16);
     ASSERT_EQ(events[1].eventInfo.memInfo.repeatStride, 288);
     ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::UB);
+    ASSERT_TRUE(events[1].eventInfo.memInfo.hasDstCoreId);
+    ASSERT_EQ(events[1].loc.coreId, 2U);
+    ASSERT_EQ(events[1].eventInfo.memInfo.dstCoreId, 5U);
+    ASSERT_EQ(events[1].eventInfo.memInfo.dstBlockType, BlockType::AIVEC);
 }
 
 TEST_F(TestRecordParse, parse_record_copy_ubuf_to_cbuf_expect_success)

@@ -589,6 +589,92 @@ TEST(MemEventChecker, write_after_write_expect_race)
     ASSERT_EQ(raceMemEvents.size(), 1);
 }
 
+TEST(MemEventChecker, single_pipe_ub_writes_compare_physical_destinations) {
+    const CheckDcciGuard dcciGuard(false);
+    SanEvent event{};
+    event.type = EventType::MEM_EVENT;
+    event.pipe = PipeType::PIPE_MTE1;
+    event.loc.blockType = BlockType::AICUBE;
+    event.serialNo = 1;
+    auto &memInfo = event.eventInfo.memInfo;
+    memInfo.memType = MemType::UB;
+    memInfo.opType = AccessType::WRITE;
+    memInfo.addr = 0x8400;
+    memInfo.blockSize = 32;
+    memInfo.blockNum = 1;
+    memInfo.blockStride = 1;
+    memInfo.repeatTimes = 1;
+    memInfo.dstCoreId = 1;
+    memInfo.hasDstCoreId = true;
+
+    MemEvent first(event);
+    event.serialNo = 2;
+    MemEvent second(event);
+    auto countRaces = [&](DeviceType deviceType, uint32_t dstCoreId, bool hasDstCoreId) {
+        second.memInfo.dstCoreId = dstCoreId;
+        second.memInfo.hasDstCoreId = hasDstCoreId;
+        MemEventChecker checker;
+        checker.Init(KernelType::MIX, deviceType, RaceCheckType::SINGLE_PIPE_CHECK);
+        checker.PushEvent(first);
+        checker.PushEvent(second);
+        MemEventChecker::RaceMemEventsIdx races;
+        MemEventChecker::RaceMemEventsIdx missDcci;
+        checker.ScanlineAlgorithm(races, missDcci);
+        return races.size();
+    };
+    constexpr auto ascend95 = DeviceType::ASCEND_950PR_950z;
+    EXPECT_EQ(countRaces(ascend95, 0, true), 0U);
+    EXPECT_EQ(countRaces(ascend95, 1, true), 1U);
+    EXPECT_EQ(countRaces(ascend95, 0, false), 1U);
+    EXPECT_EQ(countRaces(DeviceType::ASCEND_910B4, 0, true), 1U);
+}
+
+TEST(MemEventChecker, cross_core_ub_read_only_conflicts_with_write_to_its_core) {
+    const CheckDcciGuard dcciGuard(false);
+    constexpr auto deviceType = DeviceType::ASCEND_950PR_950z;
+    constexpr auto kernelType = KernelType::MIX;
+    constexpr auto checkType = RaceCheckType::CROSS_BLOCK_CHECK;
+
+    SanEvent event{};
+    event.type = EventType::MEM_EVENT;
+    event.loc.blockType = BlockType::AICUBE;
+    event.pipe = PipeType::PIPE_MTE1;
+    event.serialNo = 1;
+    auto &memInfo = event.eventInfo.memInfo;
+    memInfo.memType = MemType::UB;
+    memInfo.opType = AccessType::WRITE;
+    memInfo.addr = 0x8400;
+    memInfo.blockSize = 32;
+    memInfo.blockNum = 1;
+    memInfo.blockStride = 1;
+    memInfo.repeatTimes = 1;
+    memInfo.dstCoreId = 1;
+    memInfo.hasDstCoreId = true;
+    MemEvent write(event);
+    write.vt.Set(GetPipeIdxByMemEvent<checkType>(write, kernelType, deviceType), 2);
+
+    event.loc.blockType = BlockType::AIVEC;
+    event.pipe = PipeType::PIPE_V;
+    event.serialNo = 2;
+    memInfo.opType = AccessType::READ;
+    memInfo.hasDstCoreId = false;
+    auto countRaces = [&](uint32_t readerCoreId) {
+        event.loc.coreId = readerCoreId;
+        MemEvent read(event);
+        read.vt.Set(GetPipeIdxByMemEvent<checkType>(read, kernelType, deviceType), 2);
+        MemEventChecker checker;
+        checker.Init(kernelType, deviceType, checkType);
+        checker.PushEvent(write);
+        checker.PushEvent(read);
+        MemEventChecker::RaceMemEventsIdx races;
+        MemEventChecker::RaceMemEventsIdx missDcci;
+        checker.ScanlineAlgorithm(races, missDcci);
+        return races.size();
+    };
+    EXPECT_EQ(countRaces(0), 0U);
+    EXPECT_EQ(countRaces(1), 1U);
+}
+
 TEST(MemEventChecker, write_after_write_expect_no_race_moe_mov_align_case)
 {
     constexpr uint64_t addr = 0x12c1c11e8600UL;
