@@ -12,10 +12,11 @@
 
 - 文件名和行号显示为"<unknown\>:0"。
 
-    说明msSanitizer工具没有解析到正确的文件名和行号，根据用户的检测场景，有以下两种解决方法：
+    说明msSanitizer工具没有解析到正确的文件名和行号，根据用户的检测场景，有以下三种解决方法：
 
     - 如果启用了`--check-cann-heap=yes`选项，对CANN软件栈内存进行检测，则可以通过引入Sanitizer API头文件并重新编译用户程序使检测工具获取到正确的文件名和行号，具体可参考《[基础案例](../best_practices/mssanitizer_basic_cases.md)》中“检测CANN软件栈的内存>内存泄漏检测使用原理>步骤4”。
     - 如果正在对算子进行异常检测，那么可能是在算子编译阶段未启用"-g"编译选项，启用"-g"编译选项后才能生成正确的文件名和行号，具体可参考《[MindStudio Sanitizer工具用户指南](../user_guide/mssanitizer_user_guide.md)》中的“使用前准备>内核调用符场景准备”。
+    - 日志中若出现 `[WARN] File mapping size greater than limit`，说明算子二进制 `.init_array_sanitizer_file_mapping` 段超过 **1GB**，工具为避免 OOM 主动放弃加载映射表。此时工具可正常执行检测，但无法提供源文件名和行号，**不属于工具缺陷**，可通过拆分算子或独立编译部分核函数规避。
 
 - 文件名显示正确，但行号显示为"0"。
 
@@ -62,29 +63,6 @@ target_compile_options(${smoke_testcase}_npu PRIVATE
 > [!NOTE]
 >
 > `--cache-size` 参数的取值范围为 **1~8192**（单位：MB），上限 8192 是单核 GM 的最大可用内存（8GB）。默认值为 100MB/块。
-
-## 文件映射超过1GB时报告中源文件名不可用
-
-**问题现象**
-
-使用 msSanitizer 进行检测时，日志中出现如下 WARN 信息：
-
-```
-[WARN] File mapping size greater than limit, the source file name in the report will be unavailable.
-```
-
-同时，异常报告中的源代码文件名显示为 `<unknown>`，行号显示为 `0`。
-
-**原因分析**
-
-算子编译插桩阶段，msSanitizer 会在算子二进制的 `.init_array_sanitizer_file_mapping` 段中写入源文件名到指令地址的映射表，用于运行时解析异常报告中的文件名和行号。
-
-当算子规模过大导致该段大小超过 **1GB** 时，工具为避免 OOM 主动放弃加载该映射表，仅打印 WARN 日志（旧版本为 INFO 级别，用户不易察觉）。此时工具仍可正常执行内存检测逻辑，只是异常报告中不再提供源文件名和行号信息。
-
-**解决方案**
-
-- 正常情况下算子的文件映射段远小于 1GB，出现该 WARN 说明算子规模极大，**不属于工具缺陷，也无需修改工具代码**。
-- 若必须获取文件名和行号，可对算子进行拆分，或将部分核函数独立编译以减小单个算子的插桩规模。
 
 ## PyTorch场景下内存检测结果不准确或出现多核踩踏误报
 
