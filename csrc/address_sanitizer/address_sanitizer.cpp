@@ -271,6 +271,12 @@ bool AddressSanitizer::SetDeviceInfo(DeviceInfoSummary const &deviceInfo, Config
 bool AddressSanitizer::SetKernelInfo(KernelSummary const &kernelInfo)
 {
     replayedEvents_.clear();
+    // 上一 kernel 可能没有 KERNEL_FINISH 就切换到新上下文（Checker::SetKernelInfo 允许），
+    // 在切换点清理跨 kernel 状态，避免旧 kernel 的 GM 归属泄漏到新 kernel 的首次写入。
+    if (config_.memCheck &&
+        shadowMemory_ != nullptr && shadowMemory_->IsReady()) {
+        shadowMemory_->ReleaseGmOwnership();
+    }
     pipelineReplayer_.Init(kernelInfo.kernelType, deviceType_, kernelInfo.blockDim);
     pipelineReplayer_.RegisterCallback([this](ReplayerCallbackType type, const SanEvent &event) {
         if (type == ReplayerCallbackType::MEMORY_EVENT) {
@@ -508,6 +514,12 @@ void AddressSanitizer::ReportAfterKernelFinish() {
     this->ReportErrorMsg();
     AlignChecker::Instance().Notify();
     this->errorBuffer_.Clear();
+    // GM 的跨核归属只在单个 kernel 内有意义：kernel 结束后归还，避免下一个 kernel 复用同一段 GM 时
+    // 把合法的跨核写误判为踩踏（多 stream 真并发写同一段 GM 由 racecheck 负责）。
+    if (config_.memCheck &&
+        shadowMemory_ != nullptr && shadowMemory_->IsReady()) {
+        shadowMemory_->ReleaseGmOwnership();
+    }
 }
 
 void AddressSanitizer::Do(const SanitizerRecord &record, const std::vector<SanEvent> &events) {

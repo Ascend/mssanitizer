@@ -24,7 +24,18 @@ void EventContainer::Init(uint32_t blockNum, uint32_t deviceNum)
 {
     deviceNum_ = deviceNum;
     maxBlockNum_ = blockNum;
+    // 跨 kernel 复用场景下必须全部复位，否则上一 kernel 未收到 KERNEL_FINISH 时残留的
+    // 事件会被带入新 kernel 一起回放，导致跨 kernel 的 GM 归属无法在切换点归还。
+    ques_.clear();
     ques_.resize(deviceNum * blockNum * (static_cast<uint32_t>(PipeType::SIZE)));
+    pipeIndex_ = 0U;
+    blockIndex_ = 0U;
+    deviceIndex_ = 0U;
+    blockPopCount_ = 0U;
+    devicePopCount_ = 0U;
+    isBlockStuck_ = false;
+    isDeviceStuck_ = false;
+    stuckDeviceNum_ = 0U;
 }
 
 // 将事件保存到对应block的PIPE队列中

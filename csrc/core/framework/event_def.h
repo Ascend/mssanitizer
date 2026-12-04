@@ -102,6 +102,13 @@ struct SanitizerControlInfo {
     SanitizerControlType type;
 };
 
+// 指令大类，检测算法按类别制定策略
+enum class InstrClass : uint8_t {
+    UNKNOWN = 0U,
+    // cube 矩阵乘，对应 RecordType::MATRIX_MUL_OP 与 RecordType::MMAD_A5
+    CUBE_MATMUL,
+};
+
 struct MemOpInfo {
     MemType memType;
     AccessType opType;
@@ -123,6 +130,11 @@ struct MemOpInfo {
     // FIX_L0C_TO_UB/FIX_L0C_TO_L1 跨核写入时，标注目标核信息，跨核检测时替代 loc.coreId/blockType
     uint32_t dstCoreId = 0;
     BlockType dstBlockType = BlockType::AIVEC;
+    // 指令大类，仅矩阵乘记录会设置
+    InstrClass instrClass = InstrClass::UNKNOWN;
+    // 矩阵乘的原始 m/n，未做 16 对齐
+    uint16_t matrixM = 0U;
+    uint16_t matrixN = 0U;
 };
 
 struct SyncOpInfo {
@@ -252,6 +264,9 @@ struct SanEvent {
     VectorTime timeInfo;
     LocInfo loc{};
     bool isAtomicMode = false;
+    RecordType recordType = INVALID_RECORD_TYPE;
+    // 环水位线：该事件所属 pipe 上、终点早于本事件的环中最大的起始点 serialNo（见 RecordParse）
+    uint64_t closedRingStartSerialNo = 0U;
 };
 
 // 输入数据结构
@@ -259,6 +274,8 @@ struct MemEvent {
     uint64_t serialNo = 0U;
     uint64_t barrierNo = 0U;
     uint64_t pipeSerialNo = 0U;
+    // 环水位线，取自 SanEvent::closedRingStartSerialNo
+    uint64_t closedRingStartSerialNo = 0U;
     VectorTime vt;
     MemOpInfo memInfo;
     DynamicOpInfo dynamicMemInfo;
@@ -268,9 +285,8 @@ struct MemEvent {
     bool isDynamic = false;
 
     explicit MemEvent(const SanEvent &event)
-        : serialNo(event.serialNo), loc(event.loc), pipe(event.pipe),
-        isAtomicMode(event.isAtomicMode)
-    {
+        : serialNo(event.serialNo), closedRingStartSerialNo(event.closedRingStartSerialNo), loc(event.loc),
+          pipe(event.pipe), isAtomicMode(event.isAtomicMode) {
         if (event.type == EventType::DYNAMIC_MEM_EVENT) {
             dynamicMemInfo = event.eventInfo.dynamicOpInfo;
             isDynamic = true;

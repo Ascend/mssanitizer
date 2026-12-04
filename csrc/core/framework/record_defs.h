@@ -353,6 +353,9 @@ enum class RecordType : uint32_t {
     FINISH,
 };
 
+/// 指令类型未设置时的默认值
+#define INVALID_RECORD_TYPE (static_cast<RecordType>(0xFFFFFFFFU))
+
 enum class DataType : uint8_t {
     DATA_B4 = 0,
     DATA_B8,

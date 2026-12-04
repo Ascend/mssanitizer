@@ -2247,6 +2247,8 @@ constexpr uint16_t MATRIX_RECORD_SRC1_BLOCKNUM = 8;
 constexpr uint16_t MATRIX_RECORD_SRC0_REPEATSTRIDE = 18;
 constexpr uint16_t MATRIX_RECORD_SRC0_REPEAT = 2;
 constexpr uint16_t MATRIX_RECORD_COREID = 7;
+constexpr uint16_t MATRIX_RECORD_M = 16;
+constexpr uint16_t MATRIX_RECORD_N = 16;
 
 static MarixMulOpRecord CreateMatrixMulOpRecord(void)
 {
@@ -2254,6 +2256,9 @@ static MarixMulOpRecord CreateMatrixMulOpRecord(void)
     matrixMulOpRecord.dst = 0xcc;
     matrixMulOpRecord.src0 = 0x55;
     matrixMulOpRecord.src1 = 0xaa;
+    matrixMulOpRecord.m = MATRIX_RECORD_M;
+    matrixMulOpRecord.k = 32;
+    matrixMulOpRecord.n = MATRIX_RECORD_N;
     matrixMulOpRecord.dstBlockSize = MATRIX_RECORD_DST_BLOCKSIZE;
     matrixMulOpRecord.src0BlockSize = MATRIX_RECORD_SRC0_BLOCKSIZE;
     matrixMulOpRecord.src1BlockSize = MATRIX_RECORD_SRC1_BLOCKSIZE;
@@ -2305,6 +2310,12 @@ TEST_F(TestRecordParse, parse_matrix_mul_l0c_op_record_and_expect_success)
     memOpInfo = {MemType::L0C, AccessType::MEMCPY_BLOCKS, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM,
         8, 0xcc, 2, 12, 1, 1, 0, 512};
     ASSERT_EQ(events[2].eventInfo.memInfo, memOpInfo);
+    // 指令大类与原始 m/n 应透传到事件
+    for (const auto &event : events) {
+        ASSERT_EQ(event.eventInfo.memInfo.instrClass, InstrClass::CUBE_MATMUL);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixM, MATRIX_RECORD_M);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixN, MATRIX_RECORD_N);
+    }
 }
 
 TEST_F(TestRecordParse, parse_matrix_mul_btb_op_record_and_expect_success)
@@ -2341,6 +2352,12 @@ TEST_F(TestRecordParse, parse_matrix_mul_btb_op_record_and_expect_success)
     memOpInfo = {MemType::L0C, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM,
         8, 0xcc, 2, 12, 1, 1, 0, 512};
     ASSERT_EQ(events[2].eventInfo.memInfo, memOpInfo);
+    // 指令大类与原始 m/n 应透传到事件
+    for (const auto &event : events) {
+        ASSERT_EQ(event.eventInfo.memInfo.instrClass, InstrClass::CUBE_MATMUL);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixM, MATRIX_RECORD_M);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixN, MATRIX_RECORD_N);
+    }
 }
 
 TEST_F(TestRecordParse, parse_vconcat_record)
@@ -2923,7 +2940,8 @@ TEST_F(TestRecordParse, parse_wait_flag_and_hwait_flag_end_to_end_in_pipe_record
     record.payload.syncRecord.dst = PipeType::PIPE_MTE1;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
-    ASSERT_EQ(events.size(), 5);
+    // 环保护不再注入合成 pipe_barrier：本用例只有 wait 链（无 set），不构成闭环往返，只产出 1 个事件
+    ASSERT_EQ(events.size(), 4);
 
     record.recordType = RecordType::HWAIT_FLAG;
     record.payload.hardSyncRecord.location.blockId = 0;
@@ -2933,13 +2951,13 @@ TEST_F(TestRecordParse, parse_wait_flag_and_hwait_flag_end_to_end_in_pipe_record
     record.payload.hardSyncRecord.memory = MemType::L0A;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
-    ASSERT_EQ(events.size(), 6);
+    ASSERT_EQ(events.size(), 5);
 
     record.payload.hardSyncRecord.src = PipeType::PIPE_FIX;
     record.payload.hardSyncRecord.dst = PipeType::PIPE_MTE1;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
-    ASSERT_EQ(events.size(), 7);
+    ASSERT_EQ(events.size(), 6);
 }
 
 TEST_F(TestRecordParse, parse_hset_hwait_flag_with_mte1_record_expect_success)
@@ -2994,31 +3012,40 @@ TEST_F(TestRecordParse, parse_cycle_cross_pipe_event_with_two_sync_expect_get_in
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
 
+    // 两腿上/下行必须落在同一 flag 通道（这里同为 eventID 0）才构成闭环往返；
+    // 环的起始点/终点位置取自 serialNo，故各条记录需给出单调递增的 serialNo
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.location.blockId = 0;
     record.payload.syncRecord.src = PipeType::PIPE_V;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE2;
     record.payload.syncRecord.eventID = 0;
+    record.serialNo = 11U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 12U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.src = PipeType::PIPE_MTE2;
     record.payload.syncRecord.dst = PipeType::PIPE_V;
-    record.payload.syncRecord.eventID = 5;
-    RecordParse::Parse(sanitizerRecord, events);
-    record.recordType = RecordType::WAIT_FLAG;
+    record.payload.syncRecord.eventID = 0;
+    record.serialNo = 13U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
-    const size_t targetEventSize = 5;
+    record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 14U;
+    sanitizerRecord.payload.kernelRecord = record;
+    RecordParse::Parse(sanitizerRecord, events);
+
+    // 不再注入合成 pipe_barrier：闭环往返被记录为环区间 [11,14] 并把水位线打戳到该事件（V 上）
+    const size_t targetEventSize = 4;
     ASSERT_EQ(events.size(), targetEventSize);
     size_t lastEventIdx = events.size() - 1;
     ASSERT_EQ(events[lastEventIdx].type, EventType::SYNC_EVENT);
     ASSERT_EQ(events[lastEventIdx].pipe, PipeType::PIPE_V);
-    ASSERT_EQ(events[lastEventIdx].eventInfo.syncInfo.opType, SyncType::PIPE_BARRIER);
+    ASSERT_EQ(events[lastEventIdx].closedRingStartSerialNo, 11U);
     RecordParse::ResetSyncInPipeInfo();
 }
 
@@ -3030,41 +3057,51 @@ TEST_F(TestRecordParse, parse_cycle_cross_pipe_event_with_three_sync_expect_get_
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
 
+    // 三方往返 V→MTE2→MTE3→V，闭合在 V 上，环区间 [21,26]（V 自己的 set@21 到自己的 wait@26）
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.location.blockId = 0;
     record.payload.syncRecord.src = PipeType::PIPE_V;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE2;
     record.payload.syncRecord.eventID = 3;
+    record.serialNo = 21U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 22U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.src = PipeType::PIPE_MTE2;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE3;
-    record.payload.syncRecord.eventID = 5;
+    record.payload.syncRecord.eventID = 3;
+    record.serialNo = 23U;
+    sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 24U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.src = PipeType::PIPE_MTE3;
     record.payload.syncRecord.dst = PipeType::PIPE_V;
-    record.payload.syncRecord.eventID = 6;
+    record.payload.syncRecord.eventID = 3;
+    record.serialNo = 25U;
+    sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 26U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
-    const size_t targetEventSize = 7;
+    // ≥3 方环仍能识别（不再注入合成 pipe_barrier）：环区间 [21,26] 的水位线打戳到闭环事件上
+    const size_t targetEventSize = 6;
     ASSERT_EQ(events.size(), targetEventSize);
     size_t lastEventIdx = events.size() - 1;
     ASSERT_EQ(events[lastEventIdx].type, EventType::SYNC_EVENT);
     ASSERT_EQ(events[lastEventIdx].pipe, PipeType::PIPE_V);
-    ASSERT_EQ(events[lastEventIdx].eventInfo.syncInfo.opType, SyncType::PIPE_BARRIER);
+    ASSERT_EQ(events[lastEventIdx].closedRingStartSerialNo, 21U);
     RecordParse::ResetSyncInPipeInfo();
 }
 
@@ -3668,6 +3705,12 @@ TEST_F(TestRecordParse, parse_mmada5_expect_success)
     ASSERT_EQ(events[2].eventInfo.memInfo.repeatTimes, 1);
     ASSERT_EQ(events[2].eventInfo.memInfo.repeatStride, 0);
     ASSERT_EQ(events[2].eventInfo.memInfo.memType, MemType::L0C);
+    // 三个事件均透传指令大类与原始 m/n
+    for (const auto &event : events) {
+        ASSERT_EQ(event.eventInfo.memInfo.instrClass, InstrClass::CUBE_MATMUL);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixM, 64);
+        ASSERT_EQ(event.eventInfo.memInfo.matrixN, 64);
+    }
 }
 
 TEST_F(TestRecordParse, parse_mov_cbuf_to_bt_with_illegal_params_expect_get_none)
@@ -4139,6 +4182,242 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_normal_movement_and_expe
     memOpInfo = {MemType::L1, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM,
         8, 0x111, 384, 4, 1, 3, 80, 32};
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
+}
+
+TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_expect_c0_64_and_l1_write)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {
+        .isC310 = false,
+        .dst = 0x111,
+        .src = 0x0,
+        .dstStride = 80,
+        .srcStride = 64,
+        .nSize = 48,
+        .mSize = 24,
+        .ndNum = 0,
+        .dstNdStride = 0,
+        .srcNdStride = 0,
+        .srcNzC0Stride = 0,
+        .quantPreBits = 32,
+        .enUnitFlag = false,
+        .int8ChannelMerge = false,
+        .int4ChannelMerge = false,
+        .channelSplit = false,
+        .enNZ2ND = false,
+        .enNZ2DN = false,
+        .blockId = 0
+    };
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+
+    RecordParse::Parse(sanitizerRecord, events);
+    ASSERT_EQ(events.size(), 2);
+
+    ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L0C);
+    ASSERT_EQ(events[0].eventInfo.memInfo.opType, AccessType::READ);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockSize, 64);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockNum, 24);
+    ASSERT_EQ(events[0].eventInfo.memInfo.repeatTimes, 3);
+
+    ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_EQ(events[1].eventInfo.memInfo.opType, AccessType::WRITE);
+    ASSERT_EQ(events[1].eventInfo.memInfo.addr, 0x111);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockSize, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockNum, 48);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatTimes, 3);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatStride, 80);
+}
+
+TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_l1_write_covers_full_tile)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {
+        .isC310 = false,
+        .dst = 0x800,
+        .src = 0x0,
+        .dstStride = 32,
+        .srcStride = 32,
+        .nSize = 32,
+        .mSize = 32,
+        .ndNum = 0,
+        .dstNdStride = 0,
+        .srcNdStride = 0,
+        .srcNzC0Stride = 0,
+        .quantPreBits = 16,
+        .enUnitFlag = false,
+        .int8ChannelMerge = false,
+        .int4ChannelMerge = false,
+        .channelSplit = false,
+        .enNZ2ND = false,
+        .enNZ2DN = false,
+        .blockId = 0
+    };
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+
+    RecordParse::Parse(sanitizerRecord, events);
+    ASSERT_EQ(events.size(), 2);
+
+    const auto &write = events[1].eventInfo.memInfo;
+    ASSERT_EQ(write.memType, MemType::L1);
+    ASSERT_EQ(write.blockSize, 32);
+    ASSERT_EQ(write.blockNum, 32);
+    ASSERT_EQ(write.repeatTimes, 2);
+    ASSERT_EQ(write.repeatStride, 32);
+}
+
+TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int8_channel_merge_l1_write)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {
+        .isC310 = false,
+        .dst = 0x111,
+        .src = 0x0,
+        .dstStride = 32,
+        .srcStride = 32,
+        .nSize = 48,
+        .mSize = 32,
+        .ndNum = 0,
+        .dstNdStride = 0,
+        .srcNdStride = 0,
+        .srcNzC0Stride = 0,
+        .quantPreBits = 8,
+        .enUnitFlag = false,
+        .int8ChannelMerge = true,
+        .int4ChannelMerge = false,
+        .channelSplit = false,
+        .enNZ2ND = false,
+        .enNZ2DN = false,
+        .blockId = 0
+    };
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+
+    RecordParse::Parse(sanitizerRecord, events);
+    ASSERT_EQ(events.size(), 3);
+
+    ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L0C);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockSize, 64);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockNum, 32);
+    ASSERT_EQ(events[0].eventInfo.memInfo.repeatTimes, 3);
+
+    ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_EQ(events[1].eventInfo.memInfo.addr, 0x111);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockSize, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockNum, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatTimes, 1);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatStride, 32);
+
+    ASSERT_EQ(events[2].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_EQ(events[2].eventInfo.memInfo.addr, 0x111 + 1024);
+    ASSERT_EQ(events[2].eventInfo.memInfo.blockSize, 16);
+    ASSERT_EQ(events[2].eventInfo.memInfo.blockNum, 32);
+    ASSERT_EQ(events[2].eventInfo.memInfo.repeatTimes, 1);
+    ASSERT_EQ(events[2].eventInfo.memInfo.repeatStride, 64);
+}
+
+TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int4_channel_merge_l1_write)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {
+        .isC310 = false,
+        .dst = 0x222,
+        .src = 0x0,
+        .dstStride = 32,
+        .srcStride = 32,
+        .nSize = 128,
+        .mSize = 32,
+        .ndNum = 0,
+        .dstNdStride = 0,
+        .srcNdStride = 0,
+        .srcNzC0Stride = 0,
+        .quantPreBits = 4,
+        .enUnitFlag = false,
+        .int8ChannelMerge = false,
+        .int4ChannelMerge = true,
+        .channelSplit = false,
+        .enNZ2ND = false,
+        .enNZ2DN = false,
+        .blockId = 0
+    };
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+
+    RecordParse::Parse(sanitizerRecord, events);
+    ASSERT_EQ(events.size(), 2);
+
+    ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L0C);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockNum, 32);
+    ASSERT_EQ(events[0].eventInfo.memInfo.repeatTimes, 8);
+
+    ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockSize, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockNum, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatTimes, 2);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatStride, 32);
+}
+
+TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_channel_split_l1_write)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {
+        .isC310 = false,
+        .dst = 0x333,
+        .src = 0x0,
+        .dstStride = 32,
+        .srcStride = 32,
+        .nSize = 32,
+        .mSize = 16,
+        .ndNum = 0,
+        .dstNdStride = 0,
+        .srcNdStride = 0,
+        .srcNzC0Stride = 0,
+        .quantPreBits = 32,
+        .enUnitFlag = false,
+        .int8ChannelMerge = false,
+        .int4ChannelMerge = false,
+        .channelSplit = true,
+        .enNZ2ND = false,
+        .enNZ2DN = false,
+        .blockId = 0
+    };
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+
+    RecordParse::Parse(sanitizerRecord, events);
+    ASSERT_EQ(events.size(), 2);
+
+    ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L0C);
+    ASSERT_EQ(events[0].eventInfo.memInfo.blockNum, 16);
+    ASSERT_EQ(events[0].eventInfo.memInfo.repeatTimes, 2);
+
+    ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::L1);
+    ASSERT_EQ(events[1].eventInfo.memInfo.addr, 0x333);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockSize, 32);
+    ASSERT_EQ(events[1].eventInfo.memInfo.blockNum, 16);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatTimes, 4);
+    ASSERT_EQ(events[1].eventInfo.memInfo.repeatStride, 32);
 }
 
 TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int8_channal_merging_and_expect_success)
@@ -4773,37 +5052,34 @@ TEST_F(TestRecordParse, parse_high_event_id_cross_pipe_sync_expect_get_inner_pip
     record.payload.syncRecord.src = PipeType::PIPE_MTE2;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE3;
     record.payload.syncRecord.eventID = 8;
+    record.serialNo = 51U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 52U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
-    // 第二对 set_flag/wait_flag：MTE3 -> MTE2, eventid 9
+    // 第二对 set_flag/wait_flag：MTE3 -> MTE2, eventid 8（硬件截断后为通道 0）
+    // 链根按 pipe 对 (src,dst) 传递、eventId 不参与配对
     record.recordType = RecordType::SET_FLAG;
     record.payload.syncRecord.src = PipeType::PIPE_MTE3;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE2;
-    record.payload.syncRecord.eventID = 9;
+    record.payload.syncRecord.eventID = 8;
+    record.serialNo = 53U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 54U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
-    // 解析时 eventId 应按硬件语义截断到 0~7：8 -> 0, 9 -> 1
+    // 解析时 eventId 应按硬件语义截断到 0~7
     ASSERT_EQ(events[1].eventInfo.syncInfo.eventId, 0U);
-    ASSERT_EQ(events[3].eventInfo.syncInfo.eventId, 1U);
+    ASSERT_EQ(events[3].eventInfo.syncInfo.eventId, 0U);
 
-    // 应当生成 MTE2 的流水内 pipe_barrier
-    bool findMte2Barrier = false;
-    for (const auto &event : events) {
-        if (event.type == EventType::SYNC_EVENT && event.pipe == PipeType::PIPE_MTE2 &&
-            event.eventInfo.syncInfo.opType == SyncType::PIPE_BARRIER) {
-            findMte2Barrier = true;
-            break;
-        }
-    }
-    ASSERT_TRUE(findMte2Barrier);
+    // 不注入合成 pipe_barrier：MTE2 上的闭环往返记为环区间 [51,54]，水位线打在闭环事件上
+    ASSERT_EQ(events[3].closedRingStartSerialNo, 51U);
     RecordParse::ResetSyncInPipeInfo();
 }
 
@@ -4824,9 +5100,11 @@ TEST_F(TestRecordParse, parse_max_event_id_cross_pipe_sync_expect_get_inner_pipe
     record.payload.syncRecord.src = PipeType::PIPE_MTE2;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE3;
     record.payload.syncRecord.eventID = 32;
+    record.serialNo = 61U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 62U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
@@ -4835,9 +5113,11 @@ TEST_F(TestRecordParse, parse_max_event_id_cross_pipe_sync_expect_get_inner_pipe
     record.payload.syncRecord.src = PipeType::PIPE_MTE3;
     record.payload.syncRecord.dst = PipeType::PIPE_MTE2;
     record.payload.syncRecord.eventID = 32;
+    record.serialNo = 63U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
     record.recordType = RecordType::WAIT_FLAG;
+    record.serialNo = 64U;
     sanitizerRecord.payload.kernelRecord = record;
     RecordParse::Parse(sanitizerRecord, events);
 
@@ -4845,16 +5125,8 @@ TEST_F(TestRecordParse, parse_max_event_id_cross_pipe_sync_expect_get_inner_pipe
     ASSERT_EQ(events[1].eventInfo.syncInfo.eventId, 0U);
     ASSERT_EQ(events[3].eventInfo.syncInfo.eventId, 0U);
 
-    // 应当生成 MTE2 的流水内 pipe_barrier
-    bool findMte2Barrier = false;
-    for (const auto &event : events) {
-        if (event.type == EventType::SYNC_EVENT && event.pipe == PipeType::PIPE_MTE2 &&
-            event.eventInfo.syncInfo.opType == SyncType::PIPE_BARRIER) {
-            findMte2Barrier = true;
-            break;
-        }
-    }
-    ASSERT_TRUE(findMte2Barrier);
+    // 不注入合成 pipe_barrier：MTE2 上的闭环往返记为环区间 [61,64]，水位线打在闭环事件上
+    ASSERT_EQ(events[3].closedRingStartSerialNo, 61U);
     RecordParse::ResetSyncInPipeInfo();
 }
 }
