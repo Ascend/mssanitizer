@@ -12,10 +12,11 @@
 
 - 文件名和行号显示为"<unknown\>:0"。
 
-    说明msSanitizer工具没有解析到正确的文件名和行号，根据用户的检测场景，有以下两种解决方法：
+    说明msSanitizer工具没有解析到正确的文件名和行号，根据用户的检测场景，有以下三种解决方法：
 
     - 如果启用了`--check-cann-heap=yes`选项，对CANN软件栈内存进行检测，则可以通过引入Sanitizer API头文件并重新编译用户程序使检测工具获取到正确的文件名和行号，具体可参考《[基础案例](../best_practices/mssanitizer_basic_cases.md)》中“检测CANN软件栈的内存>内存泄漏检测使用原理>步骤4”。
     - 如果正在对算子进行异常检测，那么可能是在算子编译阶段未启用"-g"编译选项，启用"-g"编译选项后才能生成正确的文件名和行号，具体可参考《[MindStudio Sanitizer工具用户指南](../user_guide/mssanitizer_user_guide.md)》中的“使用前准备>内核调用符场景准备”。
+    - 日志中若出现 `[WARN] File mapping size greater than limit`，说明算子二进制 `.init_array_sanitizer_file_mapping` 段超过 **1GB**，工具为避免 OOM 主动放弃加载映射表。此时工具可正常执行检测，但无法提供源文件名和行号，**不属于工具缺陷**，可通过拆分算子或独立编译部分核函数规避。
 
 - 文件名显示正确，但行号显示为"0"。
 
@@ -59,6 +60,10 @@ target_compile_options(${smoke_testcase}_npu PRIVATE
 
 根据提示修改--cache-size值，并重新启动算子，进行异常检测。
 
+> [!NOTE]
+>
+> `--cache-size` 参数的取值范围为 **1~8192**（单位：MB），上限 8192 是单核 GM 的最大可用内存（8GB）。默认值为 100MB/块。
+
 ## PyTorch场景下内存检测结果不准确或出现多核踩踏误报
 
 **问题现象**
@@ -78,7 +83,7 @@ export PYTORCH_NO_NPU_MEMORY_CACHING=1
 ```
 
 > [!NOTE]
-> 
+>
 > Triton算子调用场景同样会使用PyTorch创建Tensor，也需设置此环境变量和`TRITON_ALWAYS_COMPILE=1`以保证检测有效性。
 
 ## 不添加编译选项与添加编译选项的检测范围有何区别
@@ -101,7 +106,7 @@ export PYTORCH_NO_NPU_MEMORY_CACHING=1
 建议先用不添加编译选项的方式快速定位异常算子，再添加编译选项对异常算子进行全量检测。
 
 > [!NOTE]
-> 
+>
 > 不添加编译选项时算子的优化等级需为`-O2`，并保证算子链接阶段增加`-q`选项保留符号重定位信息，否则检测功能可能失效。该方式不适用于Atlas推理系列产品，且仅适用于算子内核调用场景。
 
 ## 四种检测工具的使用顺序建议
@@ -184,7 +189,7 @@ make -j$(nproc)
    ```
 
    > [!NOTE]
-   > 
+   >
    > 若环境不允许联网，请先在可联网的环境下载该脚本后拷贝到目标设备。若执行命令无响应或出现连接失败、SSL证书错误等问题，请参见[FAQ](https://www.hiascend.com/developer/blog/details/02176213671719317003)。
 
 2. 执行卸载：
