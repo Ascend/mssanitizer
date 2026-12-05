@@ -105,12 +105,13 @@ bool ReadArrayFromBuffer(const BinaryBuffer &buffer, std::size_t offset, unsigne
         SAN_ERROR_LOG("Elf segment size (%u) exceeds the limit (%lu).", count, MAX_LEGAL_ELF_SEGMENT_SIZE);
         return false;
     }
-    values.resize(count);
-    if (buffer.size() < offset + count * sizeof(T)) {
-        SAN_INFO_LOG("Read out of bound, data [0, %zu), read [%zu, %zu).", buffer.size(), offset,
-            offset + count * sizeof(T));
+    // 先做越界校验，避免先 resize 分配内存后才发现越界失败（失败后 values 非空但内容全零）
+    if (buffer.size() < offset + static_cast<std::size_t>(count) * sizeof(T)) {
+        SAN_WARN_LOG("Read out of bound, data [0, %zu), read [%zu, %zu).", buffer.size(), offset,
+            offset + static_cast<std::size_t>(count) * sizeof(T));
         return false;
     }
+    values.resize(count);
     const char *base = buffer.data() + offset;
     std::copy(base, base + count * sizeof(T), values.data());
     return true;
@@ -197,7 +198,19 @@ public:
             return {};
         }
         std::vector<char> values;
-        detail::ReadArrayFromBuffer<char>(*buffer_, iter->second.sh_offset, iter->second.sh_size, values);
+        // sh_size 是 Elf64_Xword（64 位），ReadArrayFromBuffer 的 count 形参是 unsigned int（32 位）。
+        // 若 sh_size > 4GiB，隐式窄化会截断高位，导致读取的不是 section 声明的内容。
+        // 主动打 WARN 并在调用前做显式窄化，避免静默错误。
+        if (iter->second.sh_size > std::numeric_limits<unsigned int>::max()) {
+            SAN_WARN_LOG(
+                "Section %s sh_size(0x%llx) exceeds 4GiB, will be truncated to %u when passed to ReadArrayFromBuffer.",
+                name.c_str(), static_cast<unsigned long long>(iter->second.sh_size),
+                static_cast<unsigned int>(iter->second.sh_size));
+        }
+        unsigned int count = static_cast<unsigned int>(iter->second.sh_size);
+        if (!detail::ReadArrayFromBuffer<char>(*buffer_, iter->second.sh_offset, count, values)) {
+            return {};
+        }
         return values;
     }
 
