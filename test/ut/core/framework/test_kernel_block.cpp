@@ -326,6 +326,46 @@ TEST_F(TestKernelBlock, ParseSimtEntryRecord_InterleavedSpace_SingleSpaceEvents)
     EXPECT_EQ(gmRecords[1].addr, 0x2000U);
 }
 
+TEST_F(TestKernelBlock, ParseSimtEntryRecord_OutOfBoundsWriteCount_ReturnsFalse) {
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 0, 2);
+    auto kernelBlock = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
+    ASSERT_NE(kernelBlock, nullptr);
+    ASSERT_NE(kernelBlock->simtEntryHead_, nullptr);
+
+    auto *entryHead = const_cast<SimtEntryBlockHead *>(kernelBlock->simtEntryHead_);
+    entryHead->recordCount = 1000000;
+    entryHead->recordWriteCount = 1000000; // 远超实际报文剩余容量
+    entryHead->threadXDim = 2048;
+    entryHead->threadYDim = 1;
+    entryHead->threadZDim = 1;
+
+    std::vector<KernelRecord> kernelRecords;
+    EXPECT_FALSE(kernelBlock->ParseSimtEntryRecord(kernelRecords));
+    EXPECT_TRUE(kernelRecords.empty());
+    EXPECT_EQ(kernelBlock->simtEntryHead_, nullptr);
+}
+
+TEST_F(TestKernelBlock, ParseSimtEntryRecord_ZeroThreadDim_ReturnsFalse) {
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 0, 2);
+    auto kernelBlock = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
+    ASSERT_NE(kernelBlock, nullptr);
+    ASSERT_NE(kernelBlock->simtEntryHead_, nullptr);
+
+    auto *entryHead = const_cast<SimtEntryBlockHead *>(kernelBlock->simtEntryHead_);
+    entryHead->recordCount = 2;
+    entryHead->recordWriteCount = 2;
+    entryHead->threadXDim = 30;
+    entryHead->threadYDim = 0; // 非法零维度
+    entryHead->threadZDim = 0;
+
+    std::vector<KernelRecord> kernelRecords;
+    EXPECT_FALSE(kernelBlock->ParseSimtEntryRecord(kernelRecords));
+    EXPECT_TRUE(kernelRecords.empty());
+    EXPECT_EQ(kernelBlock->simtEntryHead_, nullptr);
+}
+
 // 测试 ParseSimdRecord：遍历 RecordType 各数值段，命中 map 的类型应解析成功
 TEST_F(TestKernelBlock, ParseSimdRecord_AllRecordTypesInMap)
 {

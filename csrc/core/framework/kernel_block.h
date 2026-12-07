@@ -51,6 +51,7 @@ private:
     RecordBlockHead simdRecordHead_ {};
     SimtRecordBlockHead const *simtRecordHead_ {nullptr};
     SimtEntryBlockHead const *simtEntryHead_ {nullptr};
+    uint8_t const *simtEntryEnd_ {nullptr};
     uint8_t const *simdRecords_ {nullptr};
     uint8_t const *simtRecords_ {nullptr};
     uint64_t simdOffset_ {};

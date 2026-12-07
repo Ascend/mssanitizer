@@ -381,6 +381,22 @@ AICORE_FUNC_HEAD bool DoRegisterCheck(__gm__ uint8_t *memInfo)
     return head->checkParms.registerCheck;
 }
 
+AICORE_FUNC_HEAD __gm__ SimtBlockSyncState *GetSimtBlockSyncState(
+    __gm__ RecordGlobalHead *globalHead, __gm__ uint8_t *memInfoSimdBlock)
+{
+    if (globalHead == nullptr || memInfoSimdBlock == nullptr) {
+        return nullptr;
+    }
+    uint64_t smSize = globalHead->offsetInfo.shadowMemoryInfo.size;
+    uint64_t alignedSize = (smSize / sizeof(SimtBlockSyncState)) * sizeof(SimtBlockSyncState);
+    if (alignedSize < sizeof(ShadowMemoryHeapHead) + sizeof(SimtBlockSyncState)) {
+        return nullptr;
+    }
+    uint64_t stateAddr = reinterpret_cast<uint64_t>(memInfoSimdBlock) +
+        globalHead->offsetInfo.shadowMemoryInfo.offset + alignedSize - sizeof(SimtBlockSyncState);
+    return reinterpret_cast<__gm__ SimtBlockSyncState *>(stateAddr);
+}
+
 AICORE_FUNC_HEAD bool IsSimtLastThread(uint64_t oldValue)
 {
     // cpu模式下返回true，保证UT用例通过
