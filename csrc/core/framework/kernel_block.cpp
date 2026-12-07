@@ -598,13 +598,15 @@ std::unique_ptr<KernelBlock> KernelBlock::CreateKernelBlock(uint8_t const *memIn
     kernelBlock->simtRecordHead_ = reinterpret_cast<SimtRecordBlockHead const*>(
         kernelBlock->simdRecords_ + simdRecordHead->writeOffset);
 
-    // 安全检查：验证 simt entry 区域是否在 memSize 范围内，部分算子不含simt entry，此时simtEntryHead_置未空指针
+    // 安全检查：验证 simt entry 区域是否在 memSize 范围内，部分算子不含simt entry，此时simtEntryHead_置为空指针
     uint64_t simtEntryStart = simdRecordsStart + simdRecordHead->writeOffset + GetAllThreadSize(*recordGlobalHead);
     if (memSize >= sizeof(SimtEntryBlockHead) && memSize - sizeof(SimtEntryBlockHead) >= simtEntryStart) {
         kernelBlock->simtEntryHead_ = reinterpret_cast<SimtEntryBlockHead const*>(
             kernelBlock->simdRecords_ + simdRecordHead->writeOffset + GetAllThreadSize(*recordGlobalHead));
+        kernelBlock->simtEntryEnd_ = memInfo + memSize;
     } else {
         kernelBlock->simtEntryHead_ = nullptr;
+        kernelBlock->simtEntryEnd_ = nullptr;
     }
 
     kernelBlock->blockIdx_ = blockIdx;
@@ -736,8 +738,33 @@ void KernelBlock::CacheDynamicRecord(uint8_t *startPtr, size_t recordCount, Kern
 }
 
 bool KernelBlock::ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords) {
-    if (simtEntryHead_ == nullptr) return false;
+    if (simtEntryHead_ == nullptr || simtEntryEnd_ == nullptr) {
+        return false;
+    }
     using namespace OnlineShadowMemory;
+    auto const *headPtr = reinterpret_cast<uint8_t const*>(simtEntryHead_);
+    if (headPtr >= simtEntryEnd_ ||
+        static_cast<uint64_t>(simtEntryEnd_ - headPtr) < sizeof(SimtEntryBlockHead)) {
+        SAN_ERROR_LOG("simt entry header out of bounds in block %u", blockIdx_);
+        simtEntryHead_ = nullptr;
+        return false;
+    }
+    const uint64_t remaining = static_cast<uint64_t>(simtEntryEnd_ - headPtr);
+    const uint64_t maxRecords = (remaining - sizeof(SimtEntryBlockHead)) / sizeof(SimtEntryRecord);
+    if (simtEntryHead_->recordWriteCount > maxRecords) {
+        SAN_ERROR_LOG("simt entry recordWriteCount %lu exceeds remaining capacity %lu in block %u",
+            simtEntryHead_->recordWriteCount, maxRecords, blockIdx_);
+        simtEntryHead_ = nullptr;
+        return false;
+    }
+    if (simtEntryHead_->recordWriteCount > 0U &&
+        (simtEntryHead_->threadXDim == 0U || simtEntryHead_->threadYDim == 0U)) {
+        SAN_ERROR_LOG("simt entry invalid thread dim (%u,%u,%u) with recordWriteCount %lu in block %u",
+            simtEntryHead_->threadXDim, simtEntryHead_->threadYDim, simtEntryHead_->threadZDim,
+            simtEntryHead_->recordWriteCount, blockIdx_);
+        simtEntryHead_ = nullptr;
+        return false;
+    }
     auto entryRecord = reinterpret_cast<SimtEntryRecord const*>(simtEntryHead_ + 1);
     if (simtEntryHead_->exceedSize > 0) {
         extendCacheSize_ += simtEntryHead_->exceedSize;
@@ -782,10 +809,15 @@ bool KernelBlock::ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords)
             ubRecordCount * sizeof(ShadowMemoryRecord));
         kernelRecords.push_back(kernelRecord);
     }
-    // 缓存记录后处理当前simt_entry的偏移
-    auto nextSimtEntryHead = reinterpret_cast<uint8_t const*>(simtEntryHead_) + sizeof(SimtEntryBlockHead) +
+    // 缓存记录后处理当前simt_entry的偏移，并检查下一个头是否仍在合法边界内
+    auto const *nextSimtEntryHead = headPtr + sizeof(SimtEntryBlockHead) +
         simtEntryHead_->recordWriteCount * sizeof(SimtEntryRecord);
-    simtEntryHead_ = reinterpret_cast<SimtEntryBlockHead const*>(nextSimtEntryHead);
+    if (nextSimtEntryHead >= simtEntryEnd_ ||
+        static_cast<uint64_t>(simtEntryEnd_ - nextSimtEntryHead) < sizeof(SimtEntryBlockHead)) {
+        simtEntryHead_ = nullptr;
+    } else {
+        simtEntryHead_ = reinterpret_cast<SimtEntryBlockHead const*>(nextSimtEntryHead);
+    }
     return true;
 }
 

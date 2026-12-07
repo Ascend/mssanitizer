@@ -919,6 +919,15 @@ struct ShadowMemoryHeapHeadImpl {
 using ShadowMemoryHeapHead = StructAlignBy<ShadowMemoryHeapHeadImpl, 64UL>;
 static_assert(sizeof(ShadowMemoryHeapHead) % 64UL == 0UL, "ShadowMemoryHeapHead size should aligned by 64 bytes");
 
+// 位于 shadowMemory 区域末尾 64 字节对齐处（由 Host aclrtMemset(0) 清零），与 RecordBlockHead 物理隔离，
+// 避免主标量 PIPE_S 写 RecordBlockHead 并 DCCI 整行刷回时覆盖 SIMT 线程原子累加计数
+struct SimtBlockSyncState {
+    uint64_t simtEndThreadCount{};
+    uint64_t simtSyncThreadCount{};
+    uint64_t reserved[6]{};
+};
+static_assert(sizeof(SimtBlockSyncState) == 64UL, "SimtBlockSyncState size should be 64 bytes");
+
 struct MstxCrossRecord {
     uint64_t addr;
     uint16_t flagId;
