@@ -860,6 +860,8 @@ struct SimtEntryBlockHeadImpl {
 using SimtEntryBlockHead = StructAlignBy<SimtEntryBlockHeadImpl, 64UL>;
 static_assert(sizeof(SimtEntryBlockHead) % 64UL == 0UL, "SimtEntryBlockHead size should aligned by 64 bytes");
 
+/// 后续更改该结构体需保证 securityVal 位于结构体的第一个元素：
+/// MemInfoIsInvalid 会将结构体指针头部的 8 个字节与 RECORD_HEAD_SECURITY_VALUE 做相等判断。
 struct RecordGlobalHeadImpl {
     uint64_t securityVal = RECORD_HEAD_SECURITY_VALUE;
     CheckParmsInfo checkParms{};
@@ -875,10 +877,20 @@ using RecordGlobalHead = StructAlignBy<RecordGlobalHeadImpl, 64UL>;
 static_assert(sizeof(Register) % 64UL == 0UL, "Register size should aligned by 64 bytes");
 static_assert(sizeof(RecordGlobalHead) % 64UL == 0UL, "RecordGlobalHead size should aligned by 64 bytes");
 
-/// 后续更改该结构体需保证securityVal位于结构体的第一个元素
-/// MemInfoIsInvalid函数将该结构体指针头部的8个字节数据和RECORD_HEAD_SECURITY_VALUE做了相等判断
-/// 为了保证版本向后兼容，需要通过reserve数组将RecordBlockHead控制在128B，否则会出现record解析错误，
-/// 因此在更新完此数据结构时，同时更新reserve字段
+struct SimtBlockRecordState {
+    uint64_t simtSyncThreadCount{};
+    uint64_t simtEndThreadCount{};
+    uint64_t simtEndLastThread{};
+    uint64_t simtEntryUseSize{};
+    uint32_t simtEndCount{};
+    uint8_t hasSimtState{};
+    uint8_t reserved[3]{};
+};
+
+/// 为保证版本向后兼容，RecordBlockHead 通过尾部填充固定为 3 条 Cache Line（192 B），
+/// 否则会出现 record 解析错误；修改该结构体时需同步更新尾部填充与对应的 static_assert。
+/// 尾部 40 B 现由 SIMT 专用的 SimtBlockRecordState 占用，仅 SIMT 写入，Host 回拷后归并回 BlockInfo。
+/// 除尾部外，其余字段偏移与 msopscommon 保持一致。
 struct RecordBlockHeadImpl {
     uint64_t recordCount{};                 // 记录数量
     uint64_t recordWriteCount{};            // 已经写入的记录数量
@@ -901,10 +913,16 @@ struct RecordBlockHeadImpl {
 #else
     PeerMemoryInfo *peerMemoryInfoPtr{nullptr};
 #endif
+    // Only SIMT writes this part of the last Scalar cache line; Host merges it into BlockInfo after D2H.
+    SimtBlockRecordState simtState{};
 };
 
 using RecordBlockHead = StructAlignBy<RecordBlockHeadImpl, 64UL>;
-static_assert(sizeof(RecordBlockHead) % 64UL == 0UL, "RecordBlockHead size should aligned by 64 bytes");
+static_assert(sizeof(RecordBlockHead) == 3 * CACHE_LINE_SIZE, "RecordBlockHead must retain its wire size");
+static_assert(offsetof(RecordBlockHeadImpl, simtState) >= 2 * CACHE_LINE_SIZE,
+    "SIMT state must not share the Scalar record metadata cache lines");
+static_assert(sizeof(SimtBlockRecordState) == 3 * CACHE_LINE_SIZE - offsetof(RecordBlockHeadImpl, simtState),
+    "SIMT state should fill the tail of RecordBlockHead");
 
 /**
  * shadow memory动态分配空间管理

@@ -84,7 +84,9 @@ class DependencyManager:
             self._exec_shell_cmd(base + ["--recursive", "--remote"] + force_latest_submodules, msg="Fetching third-party submodules...")
 
         if builtin:
-            self._exec_shell_cmd(base + ["--remote"] + builtin, msg="Fetching built-in submodules...")
+            use_gitlink = self.mode == "test" and self.args.revision is None
+            update_cmd = base + ([] if use_gitlink else ["--remote"]) + builtin
+            self._exec_shell_cmd(update_cmd, msg="Fetching built-in submodules...")
             for m in builtin:
                 self._download_submodule_recursively(m)
         logging.info("=== Download git submodules end ===")

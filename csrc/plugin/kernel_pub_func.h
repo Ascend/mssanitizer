@@ -256,6 +256,29 @@ AICORE_FUNC_HEAD void Flush(__gm__ uint8_t *gm)
 #endif
 }
 
+AICORE_FUNC_HEAD void FlushRange(__gm__ uint8_t *gm, uint64_t byteCount) {
+#if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
+    while (byteCount != 0U) {
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+        using namespace __cce_scalar;
+        dcci(gm, 0);
+#else
+        dcci(gm, SINGLE_CACHE_LINE);
+#endif
+        // An unaligned single-line flush only covers bytes from gm to the next line.
+        const uint64_t lineBytes = CACHE_LINE_SIZE - reinterpret_cast<uint64_t>(gm) % CACHE_LINE_SIZE;
+        if (byteCount <= lineBytes) {
+            break;
+        }
+        gm += lineBytes;
+        byteCount -= lineBytes;
+    }
+#else
+    (void)gm;
+    (void)byteCount;
+#endif
+}
+
 AICORE_FUNC_HEAD uint8_t CountOneBits(uint64_t number)
 {
     uint8_t count = 0;

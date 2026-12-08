@@ -1,5 +1,5 @@
 /* Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved. */
-#include <cstring>
+#include <algorithm>
 #include "peer_host_layout_fixture.h"
 #include "utils/Protocol.h"
 
@@ -16,6 +16,18 @@ size_t PeerHostBufferSize(uint32_t locals, uint32_t peers, uint32_t blocks) {
 }
 size_t PeerHostGlobalSize() { return sizeof(RecordGlobalHead); }
 size_t PeerHostBlockSize() { return sizeof(RecordBlockHead); }
+std::array<size_t, 17> PeerHostBlockInfoLayout()
+{
+    return GetBlockInfoLayout<RecordBlockHeadImpl, BlockInfo, SimtBlockRecordState>();
+}
+void PeerMergeHostSimtBlockState(uint8_t *bytes)
+{
+    RecordBlockHead head{};
+    auto *headBytes = reinterpret_cast<uint8_t *>(&head);
+    std::copy_n(bytes, sizeof(head), headBytes);
+    MergeSimtBlockRecordState(head);
+    std::copy_n(headBytes, sizeof(head), bytes);
+}
 size_t PeerHostLocalSize() { return sizeof(HostMemoryInfo); }
 size_t PeerHostRangeSize() { return sizeof(PeerMemoryInfo); }
 void PeerWriteHostBuffer(
@@ -29,7 +41,7 @@ void PeerWriteHostBuffer(
     global.offsetInfo.blockHeadSize = HeadSize(locals, peers);
     global.offsetInfo.simtErrorInfo.offset = HeadSize(locals, peers);
     global.offsetInfo.simtErrorInfo.size = 4096;
-    std::memcpy(bytes, &global, sizeof(global));
+    std::copy_n(reinterpret_cast<const uint8_t *>(&global), sizeof(global), bytes);
     for (uint32_t b = 0; b < blocks; ++b) {
         uint8_t *base = bytes + sizeof(global) + b * (HeadSize(locals, peers) + CACHE);
         RecordBlockHead block{};
@@ -39,7 +51,7 @@ void PeerWriteHostBuffer(
         block.peerMemoryInfoPtr = peers
             ? reinterpret_cast<PeerMemoryInfo *>(base + sizeof(block) + locals * sizeof(HostMemoryInfo))
             : nullptr;
-        std::memcpy(base, &block, sizeof(block));
+        std::copy_n(reinterpret_cast<const uint8_t *>(&block), sizeof(block), base);
         for (uint32_t i = 0; i < locals; ++i) {
             block.hostMemoryInfoPtr[i] = {0x1000 + i * 128ULL, 64, 3};
         }

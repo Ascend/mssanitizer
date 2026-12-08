@@ -465,11 +465,13 @@ public:
         uint64_t l0TblNum = (ONLINE_GLOBAL_MEM_MASK + ONLINE_LOCAL_MEM_MASK - 1U) / ONLINE_LOCAL_MEM_MASK;
         uint64_t l1TblNum = (ONLINE_LOCAL_MEM_MASK + ONLINE_ONE_SM_STAND_FOR_BYTE - 1U) / ONLINE_ONE_SM_STAND_FOR_BYTE;
         __gm__ uint64_t *l0TblPtr = reinterpret_cast<__gm__ uint64_t *>(heapAddr_ + sizeof(ShadowMemoryHeapHead));
+        auto &simtState = simdBlockHead_->simtState;
+        simtState.hasSimtState = 1U;
         auto memInfoSimtEntryHead = reinterpret_cast<__gm__ SimtEntryBlockHead*>(memInfoSimtEntry_ +
-            simdBlockHead_->blockInfo.simtEntryUseSize);
+            simtState.simtEntryUseSize);
         auto gmEntryRecord = reinterpret_cast<__gm__ SimtEntryRecord*>(memInfoSimtEntryHead + 1);
         SimtEntryBlockHead entryHead{};
-        simdBlockHead_->blockInfo.simtEntryUseSize += sizeof(SimtEntryBlockHead);
+        simtState.simtEntryUseSize += sizeof(SimtEntryBlockHead);
         uint8_t l1OneBits = CountOneBits(ONLINE_LOCAL_MEM_MASK);
         uint8_t l2OneBits = CountOneBits(ONLINE_ONE_SM_STAND_FOR_BYTE - 1);
         for (size_t l0Idx = 0; l0Idx < l0TblNum; ++l0Idx) {
@@ -483,7 +485,7 @@ public:
                 for (size_t l2Idx = 0; l2Idx < ONLINE_ONE_SM_STAND_FOR_BYTE; ++l2Idx) {
                     uint64_t l2Val = l2TblPtr[l2Idx];
                     if (!MemoryByteStatusParser<ByteStatus_t>::StatusIsValid(l2Val)) continue;
-                    if (simdBlockHead_->blockInfo.simtEntryUseSize + sizeof(SimtEntryRecord) <=
+                    if (simtState.simtEntryUseSize + sizeof(SimtEntryRecord) <=
                         globalHead_->offsetInfo.simtEntryInfo.size) {
                         SimtEntryRecord entryRecord{};
                         entryRecord.addr = (l0Idx << l1OneBits) | (l1Idx << l2OneBits) | l2Idx;
@@ -499,7 +501,7 @@ public:
                             CopyRecordToGm(gmEntryRecord + entryHead.recordWriteCount, &entryRecord);
                             entryHead.recordWriteCount++;
                             entryHead.recordCount++;
-                            simdBlockHead_->blockInfo.simtEntryUseSize += sizeof(SimtEntryRecord);
+                            simtState.simtEntryUseSize += sizeof(SimtEntryRecord);
                         }
                     } else {
                         entryHead.exceedSize += sizeof(SimtEntryRecord);
@@ -517,7 +519,7 @@ public:
         memInfoSimtEntryHead->exceedSize = entryHead.exceedSize > 0 ?
             entryHead.exceedSize + sizeof(SimtEntryBlockHead) : 0;
         if (isSimtEnd) {
-            simdBlockHead_->blockInfo.simtEndCount++;
+            simtState.simtEndCount++;
         }
         uint16_t threadXDim{}, threadYDim{}, threadZDim{};
         GetThreadDim(threadXDim, threadYDim, threadZDim);
@@ -536,7 +538,7 @@ public:
     AICORE_FUNC_HEAD uint64_t GetSimtCallPc() const
     {
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
-        auto idx = simdBlockHead_->blockInfo.simtEndCount % SIMT_CALL_PC_ARR_SIZE;
+        auto idx = simdBlockHead_->simtState.simtEndCount % SIMT_CALL_PC_ARR_SIZE;
         return simdBlockHead_->blockInfo.simtCallPcArr[idx];
 #endif
         return 0UL;

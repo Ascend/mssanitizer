@@ -349,10 +349,10 @@ AICORE_FUNC_HEAD void OnlineCheck::Do(AddrInfo const &addrInfo, Record const &re
         }
 
         if (recordType == RecordType::SIMT_END) {
-            auto &blockInfo = simdBlockHead_->blockInfo;
-            uint64_t oldVal = AtomicAdd(&blockInfo.simtEndLastThread, 1);
+            auto &simtState = simdBlockHead_->simtState;
+            uint64_t oldVal = AtomicAdd(&simtState.simtEndLastThread, 1);
             if (IsSimtLastThread(oldVal)) {
-                blockInfo.simtEndLastThread = 0;
+                simtState.simtEndLastThread = 0;
                 uint16_t validPcNum{0};
                 uint32_t tmpCounts[SIMT_THREAD_MAX_PC_NUM] = {0};
                 uint64_t validPCArray[SIMT_THREAD_MAX_PC_NUM] = {0};

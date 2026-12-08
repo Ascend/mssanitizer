@@ -40,6 +40,7 @@ TEST(PeerOnlineLayout, HostProtocolWrittenBufferIsConsumedByRealPluginInEveryBlo
     EXPECT_GE(offsetof(RecordBlockHeadImpl, peerMemoryNum),
         offsetof(RecordBlockHeadImpl, paraBase) + sizeof(ParaBaseRegister));
     ASSERT_EQ(PeerHostBlockSize(), sizeof(RecordBlockHead));
+    ASSERT_EQ(PeerHostBlockInfoLayout(), (GetBlockInfoLayout<RecordBlockHeadImpl, BlockInfo, SimtBlockRecordState>()));
     ASSERT_EQ(PeerHostLocalSize(), sizeof(HostMemoryInfo));
     ASSERT_EQ(PeerHostRangeSize(), sizeof(PeerMemoryInfo));
     for (uint32_t locals : {0U, 1U, 3U}) {
@@ -93,4 +94,32 @@ TEST(PeerOnlineLayout, HostProtocolWrittenBufferIsConsumedByRealPluginInEveryBlo
             }
         }
     }
+}
+
+TEST(PeerOnlineLayout, HostMergesSimtStateAndPreservesScalarRecords)
+{
+    RecordBlockHead head{};
+    head.recordWriteCount = 1;
+    head.blockInfo.blockId = 3;
+    head.blockInfo.blockType = BlockType::AICUBE;
+    head.blockInfo.vecSubBlockDim = 2;
+    head.blockInfo.simtCallCount = 3;
+    head.blockInfo.simtEndCount = 2;
+    head.blockInfo.simtEntryUseSize = 128;
+    auto *bytes = reinterpret_cast<uint8_t *>(&head);
+    // No SIMT state: keep the legacy fields untouched.
+    PeerMergeHostSimtBlockState(bytes);
+    EXPECT_EQ(head.blockInfo.simtEndCount, 2U);
+    EXPECT_EQ(head.blockInfo.simtEntryUseSize, 128U);
+
+    head.simtState.hasSimtState = 1U;
+    head.simtState.simtEndCount = 3;
+    head.simtState.simtEntryUseSize = 256;
+    PeerMergeHostSimtBlockState(bytes);
+    EXPECT_EQ(head.blockInfo.simtCallCount, 3U);
+    EXPECT_EQ(head.blockInfo.simtEndCount, 3U);
+    EXPECT_EQ(head.blockInfo.simtEntryUseSize, 256U);
+    EXPECT_EQ(head.blockInfo.blockId, 3U);
+    EXPECT_EQ(head.blockInfo.blockType, BlockType::AICUBE);
+    EXPECT_EQ(head.blockInfo.vecSubBlockDim, 2U);
 }

@@ -369,23 +369,46 @@ AICORE_FUNC_HEAD void Recorder::DumpSimdRecord(Record const &record)
     __gm__ RecordBlockHead *simdBlockHead = reinterpret_cast<__gm__ RecordBlockHead*>(memInfoSimdBlock_);
     uint64_t writeOffset = simdBlockHead->writeOffset;
     __gm__ RecordGlobalHead *globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
-    uint64_t stepSizes = sizeof(RecordType) + sizeof(Record);
+    constexpr uint64_t recordBytes = sizeof(RecordType) + sizeof(Record);
+    // The second header line is only flushed when this record writes it; see below.
+    constexpr uint64_t blockInfoBytes = offsetof(RecordBlockHeadImpl, blockInfo) + sizeof(BlockInfo);
+    static_assert(
+        blockInfoBytes <= 2 * CACHE_LINE_SIZE, "SIMD record metadata exceeds the two-cache-line flush budget");
+    bool recordWritten = false;
     uint64_t recordHeadSize = GetRecordHeadSize(simdBlockHead->hostMemoryNum, simdBlockHead->peerMemoryNum);
     // SIMT起点相对于block头，writeOffset相对于记录区；统一基准，避免写穿SIMT头
     uint64_t simdEndOffset = globalHead->supportSimt ? globalHead->offsetInfo.simtErrorInfo.offset :
         recordHeadSize + globalHead->checkParms.cacheSize * MB_TO_BYTES;
-    if (recordHeadSize + writeOffset + CACHE_LINE_SIZE + stepSizes < simdEndOffset &&
+    if (recordHeadSize + writeOffset + CACHE_LINE_SIZE + recordBytes < simdEndOffset &&
         simdBlockHead->recordCount == simdBlockHead->recordWriteCount) {
         auto recordTypePtr = reinterpret_cast<__gm__ RecordType *>(memInfoSimdBlock_ + recordHeadSize + writeOffset);
         *recordTypePtr = recordType;
         __gm__ Record *recordPtr = reinterpret_cast<__gm__ Record*>(recordTypePtr + 1);
         CopyRecordToGm(recordPtr, &record);
-        simdBlockHead->writeOffset += stepSizes;
+        // Write back the payload before publishing the updated write offset.
+        FlushRange(reinterpret_cast<__gm__ uint8_t *>(recordTypePtr), recordBytes);
+        simdBlockHead->writeOffset += recordBytes;
         simdBlockHead->recordWriteCount++;
+        recordWritten = true;
     }
-    simdBlockHead->recordCount++;
-    simdBlockHead->offset += stepSizes;
-    Flush(memInfoSimdBlock_);
+    const bool firstRecord = simdBlockHead->recordCount++ == 0;
+    simdBlockHead->offset += recordBytes;
+    uint64_t metadataBytes = recordWritten
+        ? offsetof(RecordBlockHeadImpl, writeOffset) + sizeof(simdBlockHead->writeOffset)
+        : offsetof(RecordBlockHeadImpl, offset) + sizeof(simdBlockHead->offset);
+    // 构造函数在第二条 Cache Line 写入块标识；SIMT_CALL 会更新同一条线上的调用计数。
+    // 仅在本次记录确实写该线时刷回第二条线，其余记录只刷写到的字段，避免每条记录多一次 dcci。
+    bool flushSecondLine = firstRecord;
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+    if (recordType == RecordType::SIMT_CALL) {
+        // DumpRecord updates the call count even when the record buffer is full.
+        flushSecondLine = true;
+    }
+#endif
+    if (flushSecondLine) {
+        metadataBytes = blockInfoBytes;
+    }
+    FlushRange(memInfoSimdBlock_, metadataBytes);
 }
 
 template<RecordType recordType, typename Record>
@@ -394,20 +417,26 @@ AICORE_FUNC_HEAD void Recorder::DumpSimtRecord(Record const &record)
     __gm__ SimtRecordBlockHead *simtBlockHead = reinterpret_cast<__gm__ SimtRecordBlockHead*>(memInfoSimtBlock_);
     uint64_t writeOffset = simtBlockHead->writeOffset;
     __gm__ RecordGlobalHead *globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
-    uint64_t stepSizes = sizeof(RecordType) + sizeof(Record);
-    if (writeOffset + CACHE_LINE_SIZE + stepSizes < globalHead->offsetInfo.simtErrorInfo.size &&
+    constexpr uint64_t recordBytes = sizeof(RecordType) + sizeof(Record);
+    bool recordWritten = false;
+    if (writeOffset + CACHE_LINE_SIZE + recordBytes < globalHead->offsetInfo.simtErrorInfo.size &&
         simtBlockHead->recordCount == simtBlockHead->recordWriteCount) {
         auto recordTypePtr = reinterpret_cast<__gm__ RecordType*>(memInfoSimtBlock_ + sizeof(SimtRecordBlockHead) +
            writeOffset);
         *recordTypePtr = recordType;
         __gm__ Record *recordPtr = reinterpret_cast<__gm__ Record*>(recordTypePtr + 1);
         CopyRecordToGm(recordPtr, &record);
-        simtBlockHead->writeOffset += stepSizes;
+        FlushRange(reinterpret_cast<__gm__ uint8_t *>(recordTypePtr), recordBytes);
+        simtBlockHead->writeOffset += recordBytes;
         simtBlockHead->recordWriteCount++;
+        recordWritten = true;
     }
     simtBlockHead->recordCount++;
-    simtBlockHead->offset += stepSizes;
-    Flush(memInfoSimtBlock_);
+    simtBlockHead->offset += recordBytes;
+    const uint64_t metadataBytes = recordWritten
+        ? offsetof(SimtRecordBlockHeadImpl, writeOffset) + sizeof(simtBlockHead->writeOffset)
+        : offsetof(SimtRecordBlockHeadImpl, offset) + sizeof(simtBlockHead->offset);
+    FlushRange(reinterpret_cast<__gm__ uint8_t *>(simtBlockHead), metadataBytes);
 }
 
 template<typename T>
@@ -470,6 +499,9 @@ AICORE_FUNC_HEAD void Recorder::SetMstxFuseScope(bool inMstxFuseScope) const
             --recordBlockHead->mstxFuseScopeDepth;
         }
     }
+    // mstxFuseScopeDepth 位于第二条 Cache Line，标量写回时需同步刷该行，避免脏副本延迟回写。
+    FlushRange(reinterpret_cast<__gm__ uint8_t *>(&recordBlockHead->mstxFuseScopeDepth),
+        sizeof(recordBlockHead->mstxFuseScopeDepth));
 }
 
 template<RecordType recordType, typename Record, typename Check>
@@ -514,8 +546,9 @@ AICORE_FUNC_HEAD void Recorder::UpdateSyncThreadCount(Record const &record)
     auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
     auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);
+    // Keep SIMT-written counters out of BlockInfo; Scalar flushes that range.
     __gm__ uint64_t *syncCntPtr = syncState != nullptr ?
-        &syncState->simtSyncThreadCount : &memInfoBlockHead->blockInfo.simtSyncThreadCount;
+        &syncState->simtSyncThreadCount : &memInfoBlockHead->simtState.simtSyncThreadCount;
     auto oldVal = AtomicAdd(syncCntPtr, 1);
     if (IsSimtLastThread(oldVal)) {
         check_.ClearSyncThreadState();
@@ -536,7 +569,7 @@ AICORE_FUNC_HEAD void Recorder::CopyShadowMemoryToMemInfo(Record const &record)
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
     auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);
     __gm__ uint64_t *endCntPtr = syncState != nullptr ?
-        &syncState->simtEndThreadCount : &memInfoBlockHead->blockInfo.simtEndThreadCount;
+        &syncState->simtEndThreadCount : &memInfoBlockHead->simtState.simtEndThreadCount;
     auto oldVal = AtomicAdd(endCntPtr, 1);
     if (IsSimtLastThread(oldVal)) {
         check_.CopyShadowMemoryToMemInfo();
@@ -549,8 +582,13 @@ AICORE_FUNC_HEAD void Recorder::CopyShadowMemoryToMemInfo(Record const &record)
 AICORE_FUNC_HEAD void Recorder::SetParaBaseAddr(uint64_t size)
 {
     __gm__ RecordBlockHead *recordBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
+    if (recordBlockHead->paraBase.addr == size) {
+        return;
+    }
     recordBlockHead->paraBase.addr = size;
-    Flush(memInfoSimdBlock_);
+    // Only addr changed; write back its cache line instead of the whole data cache.
+    FlushRange(
+        reinterpret_cast<__gm__ uint8_t *>(&recordBlockHead->paraBase.addr), sizeof(recordBlockHead->paraBase.addr));
 }
 
 }  // namespace Sanitizer
