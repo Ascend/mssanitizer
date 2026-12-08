@@ -44,6 +44,7 @@ MindStudio Sanitizer (an exception check tool, msSanitizer) is a tool based on A
 | --check-unused-memory=yes | Enables the check for unused allocated memory.| `--check-unused-memory=yes` |
 | --log-file | Exports the report to a file.| `--log-file=result.log` |
 | --kernel-name | Checks only the operator with the specified name (fuzzy match supported).| `--kernel-name="add"` |
+| --launch-skip / --launch-count | Selects a check window among launches matching the kernel name.| `--kernel-name=Range --launch-skip=2 --launch-count=3` |
 | --block-id | Checks only the specified block (single-block debugging mode).| `--block-id=0` |
 | --full-backtrace=yes | Shows the complete call stack of the AscendC API.| `--full-backtrace=yes` |
 
@@ -59,6 +60,16 @@ The standard process of using msSanitizer to check operator exceptions is as fol
 2. **(Optional) Configure compilation options**: If full check and call stack information are required, recompile the operator. For details, see [5. (Optional) Configuring Operator Compilation Options](#5-optional-configuring-operator-compilation-options).
 3. **Run the check**: Run the `mssanitizer` command to start the check. For details, see [6. Check Functions](#6-check-functions) and [7. Commands and Options](#7-commands-and-options).
 4. **Interpret the report**: Refer to the exception report output in the console to identify and resolve the issues. For details, see "Interpreting the Exception Report" in each section.
+
+### Selecting launches by name and count in multi-stream programs
+
+For a multi-stream program in one process, use `--kernel-name` to match the underlying kernel name, then use `--launch-skip` and `--launch-count` to choose the check window. For example:
+
+```shell
+mssanitizer --kernel-name=Range --launch-skip=2 --launch-count=3 bash run_train.sh
+```
+
+The count is per process and shared across its devices, streams, and threads. Launches whose names do not match are not counted, and launches outside the window continue to execute. The tool uses its existing synchronization flow on the current stream. Concurrent checked launches on one device may wait for the preceding check to finish; cross-stream and cross-device dependencies remain the application's responsibility. This feature checks each selected regular kernel launch independently and does not preserve the original overlap between checked launches on one device.
 
 > [!NOTE]
 >
@@ -662,6 +673,8 @@ The configuration of each part is described as follows:
 | --block-id | Enables the single-block check function or not.| The value is an integer ranging from 0 to 200.<br>Cannot be enabled at the same time as uninitialization check.<br>Disabled:<br>Memory check, uninitialization check, and synchronization check: all blocks are checked by default.<br>Race check: By default, inter-core check covers all blocks, while intra-core check covers race within and between the pipelines of block 0.<br>Enabled:<br>Memory check and synchronization check: Specified blocks are checked.<br>Race check: Inter-core check is not performed. The race within and between the pipelines of a specified block is checked.| No|
 | --cache-size | Specifies the GM size of a single block.| The value is an integer ranging from 1 to 8192, in MB.<br>The default value for a single block is 100 MB, indicating that a single block can be allocated with 100 MB of memory.<br>Note:<br>When single-block check is enabled, the maximum value of `--cache-size` is 8192 MB. If single-block check is disabled, the maximum value of `--cache-size` is (24 × 1024/Number of blocks).<br>If the value of `--cache-size` does not meet the requirements, the exception check tool will print a message prompting you to reset the value of `--cache-size`. For details, see the description of the msSanitizer tool prompting that `--cache-size` is abnormal in the MindStudio Sanitizer FAQs.| No|
 | --kernel-name | Specifies the name of the operator to be checked.| Partial strings within operator names can be used for fuzzy matching. If this option is not specified, the system checks all operators scheduled during the execution of the program by default.<br>For example, to check operators named `abcd` and `bcd` at the same time, you can set `--kernel-name="bc"`. The system will automatically identify and check all operators containing the string "bc".| No|
+| --launch-skip | Skips the first N regular kernel launches matching the name.| Decimal integer from 0 to 9223372036854775807; defaults to 0. The count is per process and shared across devices, streams, and threads.| No|
+| --launch-count | Checks at most N matching launches after the skipped launches.| Decimal positive integer from 1 to 9223372036854775807. If omitted, the count is unlimited. Explicit 0, negative, non-numeric, or out-of-range values are command-line errors and the target program does not start. The target continues running after the limit is reached.| No|
 | --full-backtrace | Displays the call stack backtrace within the AscendC API.| `yes`: Displays the complete call stack backtrace.<br>`no` (default): Does not display the call stack of the AscendC API.| No|
 | --demangle | Sets the demangle mode for displaying function names in the output.| `full` (default): Displays the complete demangled function name.<br>`simple`: Displays only the function name, excluding the return value and parameter list.<br>`no`: Displays the function name that is not demangled.| No|
 | --padding | Specifies the length of the GM memory safe area.| The value is an integer ranging from 32 to 1024, in bytes.<br>Defaults to 32.| No|

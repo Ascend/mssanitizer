@@ -85,6 +85,8 @@ struct Config {
     char kernelName[KERNEL_NAME_MAX];
     char dumpPath[DUMP_PATH_MAX];
     uint32_t gmBufferGuardSize = GM_BUFFER_GUARD_DFT_SIZE;
+    uint64_t launchSkip{0};  // 名称匹配后的跳过次数
+    uint64_t launchCount{0}; // 检测次数，0 表示不限
 };
 
 /// 用户命令结构体，用于承载用户命令行参数的解析结果

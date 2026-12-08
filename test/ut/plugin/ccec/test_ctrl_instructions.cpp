@@ -28,6 +28,16 @@ namespace SanitizerTest {
 
 constexpr uint64_t MEM_INFO_SIZE = 1024 * 1024;
 
+// 测试场景：过滤跳过的静态插桩 kernel 使用空记录区
+// 测试预期：寄存器检查关闭，mask 插桩安全返回
+TEST(CtrlInstructions, skipped_kernel_with_null_record_buffer_returns_safely)
+{
+    EXPECT_FALSE(DoRegisterCheck(nullptr));
+    __sanitizer_report_set_mask_count(nullptr, 10, 20, 0x1000);
+    __sanitizer_report_set_mask_norm(nullptr, 10, 20, 0x1000);
+    __sanitizer_report_set_vector_mask(nullptr, 10, 20, 0x1000, 0, 0xFFFF);
+}
+
 TEST(CtrlInstructions, set_mask_count_with_initcheck_expect_record) {
     std::vector<uint8_t> memInfo(MEM_INFO_SIZE, 0);
     RecordGlobalHead head{};

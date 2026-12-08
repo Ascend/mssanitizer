@@ -377,6 +377,10 @@ AICORE_FUNC_HEAD bool DoInitCheck(__gm__ uint8_t *memInfo) {
 /// 同步检测当前需要判断冗余，需要其他类型的pipe指令
 AICORE_FUNC_HEAD bool DoRegisterCheck(__gm__ uint8_t *memInfo)
 {
+    // 名称或次数过滤跳过检测时，静态插桩接收空记录区
+    if (memInfo == nullptr) {
+        return false;
+    }
     auto head = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo);
     return head->checkParms.registerCheck;
 }

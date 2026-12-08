@@ -29,6 +29,7 @@
 #include <dlfcn.h>
 #include <csignal>
 #include <cstring>
+#include <limits>
 
 #include "cli_logo.h"
 #include "core/framework/config.h"
@@ -65,6 +66,8 @@ enum class OptVal : int32_t {
     TRACE_NON_DEFAULT_SPR_REG,
     INITCHECK_ADDRESS_SPACE,
     ERROR_EXIT_CODE,
+    LAUNCH_SKIP,
+    LAUNCH_COUNT,
 };
 
 static const std::map<std::string, LogLv> LOG_LV_LOOKUP_TABLE = {
@@ -89,6 +92,8 @@ std::vector<option> GetLongOptArray()
         {"block-id", required_argument, nullptr, static_cast<int32_t>(OptVal::BLOCK_ID)},
         {"cache-size", required_argument, nullptr, static_cast<int32_t>(OptVal::CACHE_SIZE)},
         {"kernel-name", required_argument, nullptr, static_cast<int32_t>(OptVal::KERNEL_NAME)},
+        {"launch-skip", required_argument, nullptr, static_cast<int32_t>(OptVal::LAUNCH_SKIP)},
+        {"launch-count", required_argument, nullptr, static_cast<int32_t>(OptVal::LAUNCH_COUNT)},
         {"full-backtrace", required_argument, nullptr, static_cast<int32_t>(OptVal::FULL_BACKTRACE)},
         {"demangle", required_argument, nullptr, static_cast<int32_t>(OptVal::DEMANGLE_MODE)},
         {"check-cross-npu-races", required_argument, nullptr, static_cast<int32_t>(OptVal::CHECK_CROSS_NPU_RACES)},
@@ -417,6 +422,46 @@ void ParseKernelName(const std::string &param, UserCommand &userCommand)
     param.copy(userCommand.config.kernelName, KERNEL_NAME_MAX - 1);
 }
 
+void ParseLaunchWindowValue(const std::string &param, UserCommand &userCommand, bool isSkip)
+{
+    const std::string optionName = isSkip ? "--launch-skip" : "--launch-count";
+    constexpr int64_t maxValue = std::numeric_limits<int64_t>::max();
+    const int64_t minValue = isSkip ? 0 : 1;
+    auto parseFailed = [&]() {
+        std::cout << "[mssanitizer] ERROR: " << optionName
+                  << " param is invalid. expected a decimal integer in range "
+                  << minValue << "-" << maxValue << std::endl;
+        userCommand.printHelpInfo = true;
+    };
+
+    // 次数只接受无符号的十进制写法，不能把 -0 当成 0
+    if (param.empty() || param.front() < '0' || param.front() > '9') {
+        return parseFailed();
+    }
+
+    long long value{};
+    size_t parsedLen = 0;
+    try {
+        value = std::stoll(param, &parsedLen);
+    } catch (std::exception &) {
+        return parseFailed();
+    }
+    if (parsedLen != param.size() || value < minValue || value > maxValue) {
+        return parseFailed();
+    }
+    (isSkip ? userCommand.config.launchSkip : userCommand.config.launchCount) = static_cast<uint64_t>(value);
+}
+
+void ParseLaunchSkip(const std::string &param, UserCommand &userCommand)
+{
+    ParseLaunchWindowValue(param, userCommand, true);
+}
+
+void ParseLaunchCount(const std::string &param, UserCommand &userCommand)
+{
+    ParseLaunchWindowValue(param, userCommand, false);
+}
+
 void ParseDemangleMode(const std::string &param, UserCommand &userCommand)
 {
     if (param == "full") {
@@ -575,6 +620,8 @@ std::unordered_map<int32_t, ParseHandler>& GetCommandHandlers()
         {static_cast<int32_t>(OptVal::BLOCK_ID), ParseBlockId},
         {static_cast<int32_t>(OptVal::CACHE_SIZE), ParseCacheSize},
         {static_cast<int32_t>(OptVal::KERNEL_NAME), ParseKernelName},
+        {static_cast<int32_t>(OptVal::LAUNCH_SKIP), ParseLaunchSkip},
+        {static_cast<int32_t>(OptVal::LAUNCH_COUNT), ParseLaunchCount},
         {static_cast<int32_t>(OptVal::FULL_BACKTRACE), ParseFullBacktrace},
         {static_cast<int32_t>(OptVal::DEMANGLE_MODE), ParseDemangleMode},
         {static_cast<int32_t>(OptVal::CHECK_CROSS_NPU_RACES), ParseCheckCrossNpuRaces},
@@ -685,6 +732,10 @@ void ShowHelpInfo()
         << "      --cache-size <N>                                 Record buffer size per block in MB (1-"
         << MAX_RECORD_BUF_SIZE_EACH_BLOCK << ") [default: 100]\n"
         << "      --kernel-name <NAME>                             Check only the specified kernel.\n"
+        << "      --launch-skip <N>                                Skip the first N matching kernel launches (0-"
+        << std::numeric_limits<int64_t>::max() << ").\n"
+        << "      --launch-count <N>                               Check at most N matching launches (1-"
+        << std::numeric_limits<int64_t>::max() << "); omitted means unlimited.\n"
         << "      --full-backtrace {yes,no}                        Print Ascend C internal calls in backtraces "
            "[default: no]\n"
         << "      --demangle {full,simple,no}                      Demangle device function names [default: full]\n"
@@ -1009,9 +1060,15 @@ bool IsSupportDigital(int32_t opt, char ch)
     if (opt == static_cast<int32_t>(OptVal::ERROR_EXIT_CODE) && ch == '-') {
         return true;
     }
+    if ((opt == static_cast<int32_t>(OptVal::LAUNCH_SKIP) ||
+            opt == static_cast<int32_t>(OptVal::LAUNCH_COUNT)) && ch == '-') {
+        return true;
+    }
     if ((opt == static_cast<int32_t>(OptVal::LOG_FILE) || opt == static_cast<int32_t>(OptVal::MAX_DEBUGLOG_SIZE) ||
             opt == static_cast<int32_t>(OptVal::BLOCK_ID) || opt == static_cast<int32_t>(OptVal::CACHE_SIZE) ||
             opt == static_cast<int32_t>(OptVal::GM_BUFFER_GUARD_SIZE) ||
+            opt == static_cast<int32_t>(OptVal::LAUNCH_SKIP) ||
+            opt == static_cast<int32_t>(OptVal::LAUNCH_COUNT) ||
             opt == static_cast<int32_t>(OptVal::ERROR_EXIT_CODE)) &&
         IsDigital(ch)) {
         return true;

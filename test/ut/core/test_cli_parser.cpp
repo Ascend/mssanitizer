@@ -898,6 +898,104 @@ TEST(CliParser, pass_long_kernel_name_expect_error)
     ASSERT_NE(capture.find("--kernel-name param is invalid."), std::string::npos);
 }
 
+// 测试场景：未传入 launch 次数窗口参数
+// 测试预期：skip 和 count 均为 0，count 的 0 表示不限
+TEST(CliParser, omit_launch_window_options_expect_default_values)
+{
+    std::vector<const char*> argv = {"mssanitizer"};
+    optind = 0;
+    CliParser cliParser;
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    ASSERT_EQ(cmd.config.launchSkip, 0U);
+    ASSERT_EQ(cmd.config.launchCount, 0U);
+}
+
+// 测试场景：同时传入名称、跳过次数和检测次数
+// 测试预期：配置字段保持输入值，供后续配置下发使用
+TEST(CliParser, parse_launch_window_options_expect_preserve_configuration)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--kernel-name=Range", "--launch-skip=2", "--launch-count=3"};
+    optind = 0;
+    CliParser cliParser;
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    ASSERT_STREQ(cmd.config.kernelName, "Range");
+    ASSERT_EQ(cmd.config.launchSkip, 2U);
+    ASSERT_EQ(cmd.config.launchCount, 3U);
+}
+
+// 测试场景：launch 窗口参数等于 INT64_MAX
+// 测试预期：边界值按 uint64_t 配置保存且不截断
+TEST(CliParser, parse_launch_window_int64_max_expect_preserve_value)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--launch-skip=9223372036854775807",
+        "--launch-count=9223372036854775807"};
+    optind = 0;
+    CliParser cliParser;
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    constexpr uint64_t maxValue = static_cast<uint64_t>(INT64_MAX);
+    ASSERT_EQ(cmd.config.launchSkip, maxValue);
+    ASSERT_EQ(cmd.config.launchCount, maxValue);
+}
+
+// 测试场景：launch-count 显式传入 0，后面跟有可执行程序
+// 测试预期：参数解析失败并要求显示帮助，不能把目标程序纳入启动命令
+TEST(CliParser, launch_count_zero_expect_reject_before_target_command)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--launch-count=0", "./must_not_start"};
+    optind = 0;
+    CliParser cliParser;
+    testing::internal::CaptureStdout();
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    const std::string capture = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(cmd.printHelpInfo);
+    ASSERT_TRUE(cmd.cmd.empty());
+    ASSERT_NE(capture.find("--launch-count param is invalid"), std::string::npos);
+}
+
+// 测试场景：launch 参数超过 INT64_MAX
+// 测试预期：参数解析失败，不保存截断后的数字
+TEST(CliParser, launch_window_value_over_int64_max_expect_reject)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--launch-skip=9223372036854775808"};
+    optind = 0;
+    CliParser cliParser;
+    testing::internal::CaptureStdout();
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    const std::string capture = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(cmd.printHelpInfo);
+    ASSERT_NE(capture.find("--launch-skip param is invalid"), std::string::npos);
+    ASSERT_EQ(cmd.config.launchSkip, 0U);
+}
+
+// 测试场景：launch-skip 传入负数，后面跟有可执行程序
+// 测试预期：参数解析失败且目标命令未进入启动路径
+TEST(CliParser, launch_skip_negative_expect_reject_before_target_command)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--launch-skip=-1", "./must_not_start"};
+    optind = 0;
+    CliParser cliParser;
+    testing::internal::CaptureStdout();
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    const std::string capture = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(cmd.printHelpInfo);
+    ASSERT_TRUE(cmd.cmd.empty());
+    ASSERT_NE(capture.find("--launch-skip param is invalid"), std::string::npos);
+}
+
+// 测试场景：launch-count 含有合法数字前缀和非法尾缀
+// 测试预期：完整字符串校验失败，不接受数字前缀
+TEST(CliParser, launch_count_trailing_characters_expect_reject)
+{
+    std::vector<const char*> argv = {"mssanitizer", "--launch-count=2x"};
+    optind = 0;
+    CliParser cliParser;
+    testing::internal::CaptureStdout();
+    UserCommand cmd = cliParser.Parse(argv.size(), const_cast<char**>(argv.data()));
+    const std::string capture = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(cmd.printHelpInfo);
+    ASSERT_NE(capture.find("--launch-count param is invalid"), std::string::npos);
+}
+
 TEST(CliParser, no_set_full_backtrace_parameter_expect_get_full_backtrace_false)
 {
     std::vector<const char*> argv = {

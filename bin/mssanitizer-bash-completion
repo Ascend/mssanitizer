@@ -20,7 +20,8 @@ function _mssanitizer_complete_arguments() {
         --log-level)
             COMPREPLY=($(compgen -W "${log_level_arguments[*]}" -- "${argument}"))
             ;;
-        --max-debuglog-size | --kernel-name | --block-id | --cache-size | --error-exitcode)
+        --max-debuglog-size | --kernel-name | --block-id | --cache-size | --error-exitcode | \
+            --launch-skip | --launch-count)
             COMPREPLY=()
             ;;
         --leak-check | --check-unused-memory | --check-device-heap | --check-cann-heap | --check-cross-npu-races | \
@@ -58,6 +59,8 @@ _mssanitizer() {
                   "--log-level"
                   "--max-debuglog-size"
                   "--kernel-name"
+                  "--launch-skip"
+                  "--launch-count"
                   "--leak-check"
                   "--check-unused-memory"
                   "--check-device-heap"

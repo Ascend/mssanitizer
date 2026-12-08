@@ -44,6 +44,7 @@ MindStudio Sanitizer（异常检测工具，msSanitizer）是一种基于AI处�
 | `--check-unused-memory=yes` | 开启分配内存未使用检测 | `--check-unused-memory=yes` |
 | `--log-file` | 将报告输出到文件 | `--log-file=result.log` |
 | `--kernel-name` | 只检测指定名称的算子（支持模糊匹配） | `--kernel-name="add"` |
+| `--launch-skip` / `--launch-count` | 按匹配名称后的下发顺序选择检测窗口 | `--kernel-name=Range --launch-skip=2 --launch-count=3` |
 | `--block-id` | 只检测指定 block（单 block 调试模式） | `--block-id=0` |
 | `--full-backtrace=yes` | 显示 AscendC API 内的完整调用栈 | `--full-backtrace=yes` |
 
@@ -59,6 +60,16 @@ MindStudio Sanitizer（异常检测工具，msSanitizer）是一种基于AI处�
 2. **配置编译选项（可选）**：如需全量检测和调用栈信息，需重新编译算子，参见 [5. 算子编译选项配置（可选）](#5-算子编译选项配置可选)。
 3. **运行检测**：使用 `mssanitizer` 命令启动检测，参见 [6. 检测功能详解](#6-检测功能详解) 及 [7. 命令与参数参考](#7-命令与参数参考)。
 4. **解读报告**：根据控制台输出的异常报告定位并修复问题，参见各子章节中的“异常报告解读”。
+
+### 多流场景按名称和下发次数筛选
+
+在单进程的多流场景中，可用 `--kernel-name` 匹配底层 kernel 名称，再用 `--launch-skip` 和 `--launch-count` 选择检测窗口。例如：
+
+```shell
+mssanitizer --kernel-name=Range --launch-skip=2 --launch-count=3 bash run_train.sh
+```
+
+计数按进程统计，同一进程跨设备、流和线程共享；名称不匹配的下发不计数。窗口外的算子仍正常执行。工具沿用当前流的同步检测流程，同一设备上并发提交的检测下发可能等待前一个检测完成；跨流或跨设备的应用依赖仍由训练程序管理。本功能用于分别检测命中的常规 kernel 下发，不保持同设备检测下发之间的原始重叠度。
 
 > [!NOTE]
 >
@@ -664,6 +675,8 @@ mssanitizer [<options>] [--] <user_program> [<user_options>]
 | --block-id | 是否启用单block检测功能。 | 可设定范围为0~200之间的整数。<br>不支持与未初始化检测同时开启。<br>启用前：<br>内存检测、未初始化检测和同步检测：默认检测所有block。<br>竞争检测：核间默认检测所有block，核内默认检测block 0的流水内及流水间的竞争。<br>启用后：<br>内存检测和同步检测：检测指定block。<br>竞争检测：核间不进行检测，检测指定block的流水内及流水间的竞争。 | 否 |
 | --cache-size | 表示单block的GM内存大小。 | 单block可设定范围为1~8192之间的整数，单位为MB。<br>单block默认值为100MB，表示单block可申请100MB的内存大小。<br>说明：<br>启用单block检测时，--cache-size的最大值为8192MB。不启用单block检测时，--cache-size可设置的最大值为(24*1024 / block数量)。<br>当--cache-size值不满足需求时，异常检测工具将会打印信息提示用户重新设置--cache-size值，具体请参见《MindStudio Sanitizer常见问题》中的msSanitizer工具提示--cache-size异常。 | 否 |
 | --kernel-name | 指定要检测的算子名称。 | 支持使用算子名中的部分字符串来进行模糊匹配。如果不指定，则系统默认会对整个程序执行期间所调度的所有算子进行检测。<br>例如，需要同时检测名为"abcd"和"bcd"的算子时，可以通过配置--kernel-name="bc"来实现这一需求，系统会自动识别并检测所有包含"bc"字符串的算子。 | 否 |
+| --launch-skip | 跳过名称匹配后的前 N 次常规算子下发。 | 十进制整数，范围为0~9223372036854775807，默认值为0。计数按单个进程统计，跨设备、流和线程共享。 | 否 |
+| --launch-count | 最多检测跳过次数之后的 N 次名称匹配下发。 | 十进制正整数，范围为1~9223372036854775807。省略时不限制检测次数；显式传入0、负数、非数字或越界值会导致命令行参数错误，目标程序不会启动。达到上限后目标程序继续运行。 | 否 |
 | --full-backtrace | 显示 AscendC API 内的调用栈回溯。 | yes：显示完整的调用栈回溯。<br>no（默认）：不显示 AscendC API 内的调用栈。 | 否 |
 | --demangle | 设置输出中函数名显示的 demangle 模式。 | full（默认）：显示完整的 demangle 后的函数名。<br>simple：仅显示函数名，不包含返回值、参数列表。<br>no：显示未 demangle 的函数名。 | 否 |
 | --padding | 指定GM内存安全区长度。 | 可设定范围为 32~1024 之间的整数，单位为字节。<br>默认值为32。| 否 |
