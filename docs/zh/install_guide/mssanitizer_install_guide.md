@@ -28,8 +28,8 @@
 
 源码编译统一使用MindStudio标准构建环境。
 
-- 日常开发或使用已发布镜像，请参见《[MindStudio工具开发环境安装指导](https://gitcode.com/Ascend/msot/blob/master/docs/zh/common/dev_env_setup.md)》。
-- 需要从基础操作系统复现环境、执行源码构建验证或单元测试验证时，必须参考《[MindStudio统一构建镜像制作指南](https://gitcode.com/Ascend/msot/blob/master/docs/zh/common/docker_image_build_guide.md)》，从openEuler基础镜像现场构建环境镜像。
+- 日常开发或使用已发布镜像，请参见《[MindStudio工具开发环境安装指导](https://gitcode.com/Ascend/msot/blob/26.3.0/docs/zh/common/dev_env_setup.md)》。
+- 需要从基础操作系统复现环境、执行源码构建验证或单元测试验证时，必须参考《[MindStudio统一构建镜像制作指南](https://gitcode.com/Ascend/msot/blob/26.3.0/docs/zh/common/docker_image_build_guide.md)》，从openEuler基础镜像现场构建环境镜像。
 
 本文档后续的源码编译和单元测试命令，均在上述指定镜像容器或现场构建的环境镜像的容器中执行，CANN软件包版本、GCC版本和Python版本以统一镜像制作指南为准，本仓库不重复维护。
 
@@ -39,7 +39,7 @@
 
 ```bash
 cd ~
-git clone https://gitcode.com/Ascend/mssanitizer.git
+git clone https://gitcode.com/Ascend/mssanitizer.git -b 26.3.0
 ```
 
 #### 2.3.2 执行编译
@@ -109,7 +109,7 @@ mssanitizer --help
 1. 下载脚本。
 
    ```bash
-   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.2.0/ms_install.py
+   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.3.0/ms_install.py
    ```
 
    > [!NOTE]
@@ -138,7 +138,7 @@ mssanitizer --help
 - 先卸载旧版本（参考第4节）
 - 再按第2节中的方式安装新版本
 
-可通过`mssanitizer --version`命令查看当前环境的版本信息，再选择需要升级的版本。升级版本时需要关注版本配套关系，请参见《[版本说明](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/master/release_notes.md)》。
+可通过`mssanitizer --version`命令查看当前环境的版本信息，再选择需要升级的版本。升级版本时需要关注版本配套关系，请参见《[版本说明](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/26.3.0/release_notes.md)》。
 
 ## 6. FAQ
 
