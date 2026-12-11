@@ -299,7 +299,7 @@ TEST(DbiDmaMovInstructions, set_l1_2d_b16)
     record.detailedDataType = DetailedDataType::B16;
 
     uint32_t *dst_l1 = (uint32_t *)0x1000;
-    
+
     uint64_t src_l1 = 0;
     SetConfByUint<14, 0>(src_l1, 4); // repeat_time
     SetConfByUint<15, 15>(src_l1, 0); // reserved
@@ -331,7 +331,7 @@ TEST(DbiDmaMovInstructions, set_l1_2d_b32)
     record.detailedDataType = DetailedDataType::B32;
 
     uint32_t *dst_l1 = (uint32_t *)0x1000;
-    
+
     uint64_t src_l1 = 0;
     SetConfByUint<14, 0>(src_l1, 4); // repeat_time
     SetConfByUint<15, 15>(src_l1, 0); // reserved
@@ -354,18 +354,19 @@ TEST(DbiDmaMovInstructions, set_l1_2d_b32)
 
 void SetL1toUbMovL1UBRecord(const Sanitizer::MovL1UBRecord *record, uint64_t &config0)
 {
+    SetConfByUint<0, 0>(config0, record->ubDestId);
     SetConfByUint<15, 4>(config0, record->nBurst);
     SetConfByUint<31, 16>(config0, record->lenBurst);
     SetConfByUint<47, 32>(config0, record->srcGap);
     SetConfByUint<63, 48>(config0, record->dstGap);
 }
- 
+
 TEST(DbiDmaMovInstructions, copy_l1_to_ub_expect_get_correct_records)
 {
     auto record = CreateRandomMovL1UBRecord<MemType::L1, MemType::UB>();
- 
+
     std::vector<uint8_t> memInfo = CreateMemInfo();
- 
+
     uint64_t config0{};
     SetL1toUbMovL1UBRecord(&record, config0);
     __sanitizer_report_copy_cbuf_to_ubuf(memInfo.data(),
@@ -379,8 +380,9 @@ TEST(DbiDmaMovInstructions, copy_l1_to_ub_expect_get_correct_records)
     record.location.lineNo = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.lineNo;
     record.location.pc = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.pc;
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_L1_TO_UB>(ptr, record));
- 
+
     record = CreateRandomMovL1UBRecord<MemType::L1, MemType::UB>();
+    record.ubDestId = 1;
     SetL1toUbMovL1UBRecord(&record, config0);
     __sanitizer_report_copy_cbuf_to_ubuf(memInfo.data(),
         record.location.pc,
@@ -402,13 +404,13 @@ void SetUbtoL1MovL1UBRecord(const Sanitizer::MovL1UBRecord *record, uint64_t &co
     SetConfByUint<47, 32>(config0, record->srcGap);
     SetConfByUint<63, 48>(config0, record->dstGap);
 }
- 
+
 TEST(DbiDmaMovInstructions, copy_ub_to_l1_expect_get_correct_records)
 {
     auto record = CreateRandomMovL1UBRecord<MemType::UB, MemType::L1>();
- 
+
     std::vector<uint8_t> memInfo = CreateMemInfo();
- 
+
     uint64_t config0{};
     SetUbtoL1MovL1UBRecord(&record, config0);
     __sanitizer_report_copy_ubuf_to_cbuf(memInfo.data(),
@@ -422,7 +424,7 @@ TEST(DbiDmaMovInstructions, copy_ub_to_l1_expect_get_correct_records)
     record.location.lineNo = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.lineNo;
     record.location.pc = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.pc;
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_UB_TO_L1>(ptr, record));
- 
+
     record = CreateRandomMovL1UBRecord<MemType::UB, MemType::L1>();
     SetUbtoL1MovL1UBRecord(&record, config0);
     __sanitizer_report_copy_ubuf_to_cbuf(memInfo.data(),
@@ -437,7 +439,7 @@ TEST(DbiDmaMovInstructions, copy_ub_to_l1_expect_get_correct_records)
     record.location.pc = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.pc;
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_UB_TO_L1>(ptr, record));
 }
- 
+
 void SetUbtoUbMovL1UBRecord(const Sanitizer::MovL1UBRecord *record, uint64_t &config0)
 {
     SetConfByUint<15, 0>(config0, record->nBurst);
@@ -445,13 +447,13 @@ void SetUbtoUbMovL1UBRecord(const Sanitizer::MovL1UBRecord *record, uint64_t &co
     SetConfByUint<47, 32>(config0, record->srcGap);
     SetConfByUint<63, 48>(config0, record->dstGap);
 }
- 
+
 TEST(DbiDmaMovInstructions, copy_ub_to_ub_expect_get_correct_records)
 {
     auto record = CreateRandomMovL1UBRecord<MemType::UB, MemType::UB>();
- 
+
     std::vector<uint8_t> memInfo = CreateMemInfo();
- 
+
     uint64_t config0{};
     SetUbtoUbMovL1UBRecord(&record, config0);
     __sanitizer_report_copy_ubuf_to_ubuf(memInfo.data(),
@@ -465,7 +467,7 @@ TEST(DbiDmaMovInstructions, copy_ub_to_ub_expect_get_correct_records)
     record.location.lineNo = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.lineNo;
     record.location.pc = reinterpret_cast<Sanitizer::MovL1UBRecord *>(ptr)->location.pc;
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_UB_TO_UB>(ptr, record));
- 
+
     record = CreateRandomMovL1UBRecord<MemType::UB, MemType::UB>();
     SetUbtoUbMovL1UBRecord(&record, config0);
     __sanitizer_report_copy_ubuf_to_ubuf(memInfo.data(),

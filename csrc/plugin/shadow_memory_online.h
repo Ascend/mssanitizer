@@ -60,11 +60,17 @@ public:
         // ShadowMemoryHeapHead 已在host完成赋值，此处只需创建head指针
         heapHeadPtr_ = reinterpret_cast<__gm__ ShadowMemoryHeapHead *>(heapAddr);
 
-        if (heapHeadPtr_->size == 0U) {
+        if (heapHeadPtr_->size <= sizeof(SimtBlockSyncState)) {
             return false;
         }
 
-        maxAddr_ = heapHeadPtr_->startAddr + heapHeadPtr_->size;
+        // 末尾 64 字节对齐区域保留给 SimtBlockSyncState，堆分配不触碰该区域
+        uint64_t rawEnd = heapHeadPtr_->startAddr + heapHeadPtr_->size;
+        uint64_t alignedEnd = (rawEnd / sizeof(SimtBlockSyncState)) * sizeof(SimtBlockSyncState);
+        if (alignedEnd <= heapHeadPtr_->startAddr + sizeof(SimtBlockSyncState)) {
+            return false;
+        }
+        maxAddr_ = alignedEnd - sizeof(SimtBlockSyncState);
         isReady_ = true;
         return true;
     }
@@ -721,9 +727,11 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateLoadStatusForRace(
     AddrInfo const &addrInfo, ShadowMemoryOnline::AuxInfo &auxInfo, uint16_t threadId, OnlineMemoryType memType) {
     ByteStatus_t oldValue = 0;
     ByteStatus_t casRet = oldValue + 1;
+    bool needCopyShadow = false;
     // oldValue != casRet，说明其他线程修改了l2MemStatusAddr，重试；
     // oldValue == casRet，说明本线程CAS更新成功，退出循环；
     while (oldValue != casRet) {
+        needCopyShadow = false;
         oldValue = *reinterpret_cast<__gm__ ByteStatus_t *>(auxInfo.l2MemStatusAddr);
         ByteStatus_t newValue = oldValue;
         MemoryByteStatus oldStatus = MBSP::ExtractMemoryStatus(oldValue);
@@ -755,12 +763,15 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateLoadStatusForRace(
                 newValue = MBSP::Construct(MemoryByteStatus::RACE, oldThreadId, oldPc, memType, addrInfo.isAtomic);
                 AssignErrorInfo<KernelErrorType::THREAD_WR_RACE>(oldValue, threadId, auxInfo);
             } else {
-                CopyShadowMemoryToMemInfo(false);
+                needCopyShadow = true;
                 newValue =
                     MBSP::Construct(MemoryByteStatus::READ, threadId, addrInfo.location.pc, memType, addrInfo.isAtomic);
             }
         }
         casRet = AtomicCAS(reinterpret_cast<__gm__ uint64_t *>(auxInfo.l2MemStatusAddr), oldValue, newValue);
+    }
+    if (needCopyShadow && DoInitCheck(memInfo_)) {
+        CopyShadowMemoryToMemInfo(false);
     }
 }
 
@@ -771,7 +782,9 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateStoreStatusForRace(
     // oldValue != casRet，说明其他线程修改了l2MemStatusAddr，重试；
     // oldValue == casRet，说明本线程CAS更新成功，退出循环；
     bool overlapIsWrite = false;
+    bool needCopyShadow = false;
     while (oldValue != casRet) {
+        needCopyShadow = false;
         oldValue = *reinterpret_cast<__gm__ ByteStatus_t *>(auxInfo.l2MemStatusAddr);
         ByteStatus_t newValue = oldValue;
         MemoryByteStatus oldStatus = MBSP::ExtractMemoryStatus(oldValue);
@@ -781,7 +794,7 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateStoreStatusForRace(
             newValue =
                 MBSP::Construct(MemoryByteStatus::WRITE, threadId, addrInfo.location.pc, memType, addrInfo.isAtomic);
         } else if (oldStatus == MemoryByteStatus::READ) {
-            CopyShadowMemoryToMemInfo(false);
+            needCopyShadow = true;
             // 同warp且不同pc的读写交错属正常行为，不报
             if (oldThreadId != threadId && ExistRace(oldValue, memType) &&
                 (!IsSameWarp(oldThreadId, threadId) || oldPc == addrInfo.location.pc)) {
@@ -793,7 +806,7 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateStoreStatusForRace(
                     MemoryByteStatus::WRITE, threadId, addrInfo.location.pc, memType, addrInfo.isAtomic);
             }
         } else if (oldStatus == MemoryByteStatus::GLOBAL_READ) {
-            CopyShadowMemoryToMemInfo(false);
+            needCopyShadow = true;
             if (ExistRace(oldValue, memType) &&
                 (!IsSameWarp(oldThreadId, threadId) || oldPc == addrInfo.location.pc)) {
                 newValue =
@@ -829,6 +842,9 @@ AICORE_FUNC_HEAD void ShadowMemoryOnline::UpdateStoreStatusForRace(
             }
         }
         casRet = AtomicCAS(reinterpret_cast<__gm__ uint64_t *>(auxInfo.l2MemStatusAddr), oldValue, newValue);
+    }
+    if (needCopyShadow && DoInitCheck(memInfo_)) {
+        CopyShadowMemoryToMemInfo(false);
     }
 }
 

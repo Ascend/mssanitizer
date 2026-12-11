@@ -391,3 +391,41 @@ TEST(Protocol, P2PMappingRoundTripAndCopy) {
         EXPECT_TRUE(revokeCopy.GetPayload().p2pMappingRecord.revoke);
     }).join();
 }
+
+// 测试场景：回传组控制头、辅助记录和指令块逐字节到达，Packet 经复制移动赋值
+// 测试预期：无载荷控制包不吞后续字节，全局号与组内号及二进制载荷完整保留
+TEST(Protocol, KernelReportGroupRoundTripAtEveryByte) {
+    std::thread([] {
+        HostMemRecord memory{};
+        memory.type = MemOpType::MALLOC;
+        memory.infoSrc = MemInfoSrc::BYPASS;
+        const std::string body = "block-records";
+        const std::string messages = Serialize(PacketHead{PacketType::KERNEL_REPORT_BEGIN, 0, 101}) +
+            Serialize(PacketHead{PacketType::MEMORY_RECORD, 1, 101}, memory) +
+            Serialize(PacketHead{PacketType::KERNEL_RECORD, 2, 101}, uint64_t{body.size()}) + body +
+            Serialize(PacketHead{PacketType::KERNEL_REPORT_END, 3, 101}) +
+            Serialize(PacketHead{PacketType::KERNEL_REPORT_ABORT, 1, 102});
+        MemCheckProtocol protocol;
+        std::vector<Packet> packets;
+        for (const char byte : messages) {
+            protocol.Feed(std::string(1, byte));
+            auto packet = protocol.GetPacket();
+            if (packet.GetType() != PacketType::INVALID) {
+                Packet copy(packet);
+                Packet moved(std::move(copy));
+                packet = moved;
+                packets.push_back(std::move(packet));
+            }
+        }
+        ASSERT_EQ(packets.size(), 5);
+        const std::vector<PacketType> types{PacketType::KERNEL_REPORT_BEGIN, PacketType::MEMORY_RECORD,
+            PacketType::KERNEL_RECORD, PacketType::KERNEL_REPORT_END, PacketType::KERNEL_REPORT_ABORT};
+        for (size_t i = 0; i < packets.size(); ++i) {
+            EXPECT_EQ(packets[i].GetType(), types[i]);
+            EXPECT_EQ(packets[i].GetOrderId(), i == 4 ? 102 : 101);
+            EXPECT_EQ(packets[i].GetGroupSequence(), i == 4 ? 1 : i);
+        }
+        EXPECT_EQ(std::string(packets[2].GetPayload().binary.buf, packets[2].GetPayload().binary.len), body);
+        EXPECT_EQ(protocol.GetPacket().GetType(), PacketType::INVALID);
+    }).join();
+}

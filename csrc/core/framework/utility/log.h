@@ -56,19 +56,8 @@ public:
 
     void AppendBuff(const std::string &text);
 
-    FILE *GetLogFp(void)
-    {
-        std::lock_guard<std::mutex> guard(mtx_);
-        if (LogSize() >= MAX_LOG_FILE_SIZE * maxDebugLogSizeRate_) {
-            RotateLogFile();
-        }
-        std::lock_guard<std::mutex> buffGuard(sbuffMtx_);
-        if (!sLogBuff_.empty() && fp_) {
-            fprintf(fp_, "%s", sLogBuff_.c_str());
-            sLogBuff_.clear();
-        }
-        return fp_;
-    }
+    // 轮转、写入和刷新共用同一把锁，文件流不交给调用者
+    void Write(const char *file, int line, const char *format, ...) __attribute__((format(printf, 4, 5)));
     std::string GetTimeStamp(void) const;
     std::string GetRunningTime(void) const;
     static uint64_t GetThreadId(void)
@@ -106,19 +95,7 @@ private:
 
 // 日志格式：[时间戳] [线程号] [文件名:行号] 日志信息
 // 因为首次调用会生成日志文件，所以在执行用户命令成功后再调用来记录有效的日志。
-#define SAN_LOG(format, ...)                                                                 \
-    do {                                                                                     \
-        Sanitizer::Log &log = *Sanitizer::Log::GetLog();                                     \
-        FILE *fp = log.GetLogFp();                                                           \
-        if (fp != nullptr) {                                                                 \
-            fprintf(fp, "%s [%lu] [%s:%d] " format "\n",                                    \
-                    log.GetTimeStamp().c_str(),                                              \
-                    Sanitizer::Log::GetThreadId(),                                           \
-                    __FILENAME__, __LINE__,                                                       \
-                    ##__VA_ARGS__);                                                          \
-            fflush(fp);                                                                      \
-        }                                                                                    \
-    } while (0)
+#define SAN_LOG(format, ...) Sanitizer::Log::GetLog()->Write(__FILENAME__, __LINE__, format, ##__VA_ARGS__)
 
 #define SAN_ERROR_LOG(format, ...) SAN_LOG("[E] " format, ##__VA_ARGS__)
 #define SAN_WARN_LOG(format, ...) SAN_LOG("[W] " format, ##__VA_ARGS__)

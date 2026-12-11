@@ -35,7 +35,6 @@ void PipelineReplayer::Init(KernelType kernelType, DeviceType deviceType, uint32
 
     getRlsBufMap_.clear();
     getBufCount_.clear();
-    mstxSetCrossMap_.clear();
     crossCoreBarrier_.clear();
     isFinished_ = false;
     memEventCount_ = 0U;
@@ -45,8 +44,6 @@ void PipelineReplayer::Do(const SanEvent& event)
 {
     if (event.type != EventType::SANITIZER_CONTROL_EVENT ||
         event.eventInfo.sanitizerControlInfo.type != SanitizerControlType::KERNEL_FINISH) {
-        // 收集阶段：缓存 MSTX set 计数，并将事件推入 eventContainer_
-        CacheMstxCrossSet(event);
         // 压缩前统计全部输入内存事件，保证回放前预分配仍按原始事件总数计算。
         const bool isMemory = event.type == EventType::MEM_EVENT || event.type == EventType::DYNAMIC_MEM_EVENT;
         if (isMemory) {
@@ -103,23 +100,6 @@ uint64_t PipelineReplayer::GetMemEventCount() const
 }
 
 void PipelineReplayer::RegisterCallback(const EventCallback &callback) { callback_ = callback; }
-
-// MSTX set 计数缓存，与原版 CacheMstxCrossSet 逻辑一致
-void PipelineReplayer::CacheMstxCrossSet(const SanEvent& event)
-{
-    if (event.type == EventType::MSTX_CROSS_SYNC_EVENT &&
-        event.eventInfo.mstxCrossInfo.opType == SyncType::MSTX_SET_CROSS) {
-        /// 查找mstx中多核同步对应的set指令
-        auto key = std::make_pair(event.eventInfo.mstxCrossInfo.addr,
-                                  event.eventInfo.mstxCrossInfo.flagId);
-        auto iter = mstxSetCrossMap_.find(key);
-        if (iter != mstxSetCrossMap_.end()) {
-            iter->second++;                     // 次数+1
-        } else {
-            mstxSetCrossMap_[key] = 1;          // 初始值设置为1
-        }
-    }
-}
 
 // 事件分发
 ReturnType PipelineReplayer::ProcessEvent(const SanEvent &event) {
@@ -259,7 +239,7 @@ ReturnType PipelineReplayer::ProcessBlockSoftSyncEvent(const SanEvent& event)
     return ReturnType::PROCESS_STALLED;
 }
 
-// MSTX 跨核同步 (MSTX_SET_CROSS / MSTX_WAIT_CROSS)， 复用 CrossCoreSyncInfoContainer + mstxSetCrossMap_
+// MSTX 跨核同步 (MSTX_SET_CROSS / MSTX_WAIT_CROSS)
 ReturnType PipelineReplayer::ProcessMstxCrossSyncEvent(const SanEvent& event)
 {
     auto& mstxCrossInfo = event.eventInfo.mstxCrossInfo;
@@ -269,20 +249,18 @@ ReturnType PipelineReplayer::ProcessMstxCrossSyncEvent(const SanEvent& event)
         crossCoreSyncInfoContainer_.SetMstxCrossInfo(mstxCrossInfo, vt);
         return ReturnType::PROCESS_OK;
     } else if (mstxCrossInfo.opType == SyncType::MSTX_WAIT_CROSS) {
-        // wait模式为多wait模式
-        auto key = std::make_pair(mstxCrossInfo.addr, mstxCrossInfo.flagId);
-        auto iter = mstxSetCrossMap_.find(key);
-        if (mstxCrossInfo.isMore) {
-            if (iter == mstxSetCrossMap_.end() || iter->second == 0) {
-                // 如果当前wait找不到对应的set或者对应的set次数<=0，则跳过当前wait，处理下一条指令；
-                return ReturnType::PROCESS_OK;
-            }
-        }
+        // "多 wait"：同一 (addr, flagId) 的 set 可能被多个 wait 观察，记录里 wait 可以多于 set。
+        // 取到 set 时消费一个（保持 set1->wait1、set2->wait2 的 FIFO 配对），
+        // 取不到时按 producer 的上报语义区分：
+        //   - isMore=true：上报点都是"读一次 GM 就返回"的轮询/通知（KFC RcvMessageImpl、FreeUB），
+        //     指令本身不阻塞流水，多出来的 wait 直接放行；
+        //   - isMore=false：真实阻塞等待，必须等对应 set 回放后才放行，否则报卡死。
+        // 这里不再按"全 kernel 还剩多少 set"预判：那只说明"将来还会不会有 set"，
+        // 不能说明"此刻 set 到没到"，用它让 isMore 的轮询等待会永久遮住本核后续事件。
         if (crossCoreSyncInfoContainer_.GetMstxCrossInfo(mstxCrossInfo, vt)) {
-            if (iter != mstxSetCrossMap_.end()) {
-                // 匹配成功，set次数-1
-                iter->second--;
-            }
+            return ReturnType::PROCESS_OK;
+        }
+        if (mstxCrossInfo.isMore) {
             return ReturnType::PROCESS_OK;
         }
     }

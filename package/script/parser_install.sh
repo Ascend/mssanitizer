@@ -329,7 +329,7 @@ create_rel_softlink() {
 
     prepare_and_check_softlink_path "${softlink_abs}"
 
-    softlink_rel=$(echo | awk -v target="${target}" -v softlink="${softlink}" '
+    softlink_rel=$(awk -v target="${target}" -v softlink="${softlink}" '
         BEGIN {
             len_t = split(target, target_list, "/")
             len_s = split(softlink, softlink_list, "/")
@@ -360,7 +360,7 @@ create_rel_softlink() {
             }
             print rel_prefix rel_suffix
         }
-    ')
+    ' </dev/null)
 
     cd "${softlink_dir}"
 
@@ -674,7 +674,7 @@ do_chmod_file_dir() {
     local install_path="$1"
     local filelist_path="$2"
     local package="$3"
-    
+
     foreach_filelist "NA" "change_mod_and_own_files" "$install_path" "copy del" "$filelist_path" "no" "concurrency"
     foreach_filelist "NA" "change_mod_and_own_dirs" "$install_path" "mkdir" "$filelist_path" "reverse" "normal"
 }
@@ -968,4 +968,3 @@ fi
 formal_commands_with_lock "$@"
 
 exit 0
-

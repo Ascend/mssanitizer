@@ -767,6 +767,99 @@ TEST_F(TestPipelineReplayer, mstx_cross_sync_variants) {
     AssertStuck("MSTX_WAIT_CROSS (!isMore) without set should stall");
 }
 
+// case 9b. isMore=true 的 WAIT_CROSS 是"读一次 GM 标志就返回"的轮询（RcvMessageImpl），
+// 取不到消息时硬件照常往下走。若工具把它当阻塞等待，被遮住的本核后续记录会和对端构成环：
+// 现场用例 fused_floyd_attention_grad 的 aic 正是在邮箱轮询处被判卡死，进而误报 66 条 ERROR。
+TEST_F(TestPipelineReplayer, mstx_cross_poll_without_message_does_not_stall) {
+    RegisterCollectingCallback();
+
+    // 同核：先轮询（此刻没有消息），后面才发出对应的 set；随后再轮询即可取到
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xD000, 0, SyncType::MSTX_WAIT_CROSS, true, 0));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xD000, 0, SyncType::MSTX_SET_CROSS, false, 0));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xD000, 0, SyncType::MSTX_WAIT_CROSS, true, 0));
+    replayer_.Do(MakeKernelFinishEvent());
+    ASSERT_TRUE(replayer_.IsFinished());
+    AssertNoStuck();
+
+    // 跨核：等待方轮询时，发送方的 set 还排在发送方自己被阻塞的队头之后。
+    // 旧实现会把等待方的轮询也判成卡死，与发送方构成环。
+    ResetReplayer(4U);
+    RegisterCollectingCallback();
+    // 核 1：队头是一个永远等不到的 WAIT_FLAG，消息 set 排在它后面
+    replayer_.Do(MakeSyncEvent(PipeType::PIPE_S, PipeType::PIPE_S, PipeType::PIPE_MTE3, 7, SyncType::WAIT_FLAG, 1));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xD080, 0, SyncType::MSTX_SET_CROSS, false, 1));
+    // 核 0：轮询核 1 的消息，取不到时必须放行（核 1 自己是真卡死，不在本用例判定范围）
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xD080, 0, SyncType::MSTX_WAIT_CROSS, true, 0));
+    replayer_.Do(MakeKernelFinishEvent());
+    ASSERT_TRUE(replayer_.IsFinished());
+    for (auto &r : callbackRecords_) {
+        if (r.type != ReplayerCallbackType::ALL_DEVICE_STUCK) {
+            continue;
+        }
+        EXPECT_FALSE(r.event.type == EventType::MSTX_CROSS_SYNC_EVENT &&
+                     r.event.eventInfo.mstxCrossInfo.opType == SyncType::MSTX_WAIT_CROSS)
+            << "MSTX poll without message should not be reported as stuck";
+    }
+}
+
+// case 9c. 删除 mstxSetCrossMap_ 不削弱"真卡死"检测：
+// 两个核都用阻塞等待（isMore=false）互等对方的 set，且各自的 set 都排在自己队头之后。
+// 这种环不依赖"全 kernel 还剩几个 set"的计数，必须照旧报 ALL_DEVICE_STUCK，
+// 且报出的就是那两条真正会等的 WAIT_CROSS。
+TEST_F(TestPipelineReplayer, mstx_cross_blocking_wait_cycle_still_detected) {
+    ResetReplayer(4U);
+    RegisterCollectingCallback();
+
+    // 核 0：先阻塞等核 1 的 0xE080，再发 0xE000
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xE080, 0, SyncType::MSTX_WAIT_CROSS, false, 0));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xE000, 0, SyncType::MSTX_SET_CROSS, false, 0));
+    // 核 1：先阻塞等核 0 的 0xE000，再发 0xE080
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xE000, 0, SyncType::MSTX_WAIT_CROSS, false, 1));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xE080, 0, SyncType::MSTX_SET_CROSS, false, 1));
+    replayer_.Do(MakeKernelFinishEvent());
+    ASSERT_TRUE(replayer_.IsFinished());
+
+    std::vector<SanEvent> stuckWaits;
+    for (auto &r : callbackRecords_) {
+        if (r.type != ReplayerCallbackType::ALL_DEVICE_STUCK) {
+            continue;
+        }
+        ASSERT_EQ(r.event.type, EventType::MSTX_CROSS_SYNC_EVENT);
+        ASSERT_EQ(r.event.eventInfo.mstxCrossInfo.opType, SyncType::MSTX_WAIT_CROSS);
+        EXPECT_FALSE(r.event.eventInfo.mstxCrossInfo.isMore);
+        stuckWaits.push_back(r.event);
+    }
+    ASSERT_EQ(stuckWaits.size(), 2U) << "blocking cross-core wait cycle must still be reported";
+}
+
+// case 9d. isMore=true 的原始含义是"多 wait"：同一个 set 可能被多个 wait 观察，
+// 记录里 wait 的条数可以多于 set（见 record_pre_process.cpp 顶部注释：
+// "对于同一个地址，同一个 wait 会被调用多次，并且次数不固定，并且只有一个 set 与之对应"）。
+// 删除"按全量 set 计数"的分支后，"set 消费完之后多出来的 wait"仍然直接放行，不会退化成卡死。
+TEST_F(TestPipelineReplayer, mstx_cross_multi_wait_one_set_still_passes) {
+    ResetReplayer(4U);
+    RegisterCollectingCallback();
+
+    // 核 0 发 1 个 set，核 1 观察 3 次：第 1 次消费 set，后 2 次没有 set 可配，只能放行
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xF000, 0, SyncType::MSTX_SET_CROSS, false, 0));
+    for (int i = 0; i < 3; ++i) {
+        replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xF000, 0, SyncType::MSTX_WAIT_CROSS, true, 1));
+    }
+    replayer_.Do(MakeKernelFinishEvent());
+    ASSERT_TRUE(replayer_.IsFinished());
+    AssertNoStuck();
+
+    // 对照：同样的"set 用完后再来一个 wait"如果是阻塞等待（isMore=false），仍必须报卡死
+    ResetReplayer(4U);
+    RegisterCollectingCallback();
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xF080, 0, SyncType::MSTX_SET_CROSS, false, 0));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xF080, 0, SyncType::MSTX_WAIT_CROSS, false, 1));
+    replayer_.Do(MakeMstxCrossSyncEvent(PipeType::PIPE_S, 0xF080, 0, SyncType::MSTX_WAIT_CROSS, false, 1));
+    replayer_.Do(MakeKernelFinishEvent());
+    ASSERT_TRUE(replayer_.IsFinished());
+    AssertStuck("the second blocking WAIT_CROSS without set must still stall");
+}
+
 // case 10. BARRIER：CROSS_CORE_BARRIER + NPU_BARRIER 退化
 TEST_F(TestPipelineReplayer, barrier_cross_core_and_npu) {
     RegisterCollectingCallback();

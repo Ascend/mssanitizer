@@ -42,9 +42,17 @@ public:
     void Submit(Job job) {
         std::lock_guard<std::mutex> lock(mutex_);
         // 取出之前登记的包序号
-        const uint64_t id = job.packet.GetOrderId();
+        const auto id = std::make_pair(job.packet.GetOrderId(), job.packet.GetGroupSequence());
+        const auto type = job.packet.GetType();
+        const bool end = type == PacketType::KERNEL_REPORT_END || type == PacketType::KERNEL_REPORT_ABORT;
+        // 指令块、保护区告警和 BYPASS/EXTRA 辅助记录归组，真实 Host 事件始终使用全局号
+        const bool groupedData = type == PacketType::KERNEL_RECORD || type == PacketType::GM_ADDR_OUT_OF_BOUND_RECORD ||
+            (type == PacketType::MEMORY_RECORD &&
+                (job.packet.GetPayload().hostMemRecord.infoSrc == MemInfoSrc::BYPASS ||
+                    job.packet.GetPayload().hostMemRecord.infoSrc == MemInfoSrc::EXTRA));
         // 拒绝非法、重复编号
-        if (id == 0 || id < nextOrderId_ || pendingJobMap_.count(id) != 0) {
+        if (id.first == 0 || id < nextPacket_ || pendingJobMap_.count(id) != 0 ||
+            (end && id.second == 0) || (id.second != 0 && !end && !groupedData)) {
             Fail("invalid or duplicate orderId");
             return;
         }
@@ -86,16 +94,44 @@ private:
             {
                 std::unique_lock<std::mutex> lock(mutex_);
                 // 只有期望编号已在队列中，或已开始收尾，才结束等待；其它编号到达不会放行
-                cv_.wait(lock, [this] { return closing_ || pendingJobMap_.count(nextOrderId_) != 0; });
+                cv_.wait(lock, [this] { return closing_ || pendingJobMap_.count(nextPacket_) != 0; });
                 // 正常运行时这里必有期望编号；只有收尾仍缺该编号时才结束循环
-                auto it = pendingJobMap_.find(nextOrderId_);
+                auto it = pendingJobMap_.find(nextPacket_);
                 if (it == pendingJobMap_.end()) {
                     break;
                 }
                 job = std::move(it->second);
                 pendingJobMap_.erase(it);
-                // 序号前移
-                ++nextOrderId_;
+                const auto type = job.packet.GetType();
+                if (nextPacket_.second == 0 && type == PacketType::KERNEL_REPORT_BEGIN) {
+                    // 此全局位置归本连接所有，直到收到连续的 END/ABORT 才允许推进后号
+                    groupConnection_ = job.connection;
+                    ++nextPacket_.second;
+                } else if (nextPacket_.second != 0) {
+                    if (job.connection != groupConnection_) {
+                        Fail("kernel report connection mismatch");
+                        continue;
+                    }
+                    if (type == PacketType::KERNEL_REPORT_END || type == PacketType::KERNEL_REPORT_ABORT) {
+                        if (type == PacketType::KERNEL_REPORT_ABORT) {
+                            Fail("kernel report aborted before all blocks were reported");
+                        }
+                        ++nextPacket_.first;
+                        nextPacket_.second = 0;
+                    } else {
+                        ++nextPacket_.second;
+                    }
+                } else {
+                    ++nextPacket_.first;
+                }
+            }
+            const auto type = job.packet.GetType();
+            // 控制包只管理组生命周期，不改变原连接的 kernel/block 上下文
+            if (type == PacketType::KERNEL_REPORT_BEGIN || type == PacketType::KERNEL_REPORT_END ||
+                type == PacketType::KERNEL_REPORT_ABORT) {
+                SAN_INFO_LOG("Kernel report group: pid=%d orderId=%lu sequence=%u type=%u", pid_,
+                    job.packet.GetOrderId(), job.packet.GetGroupSequence(), static_cast<uint32_t>(type));
+                continue;
             }
             try {
                 // 此处 Job 已按期望编号取出；等待相关检查并执行分发
@@ -113,7 +149,7 @@ private:
                 Fail(error.what());
             }
         }
-        if (!pendingJobMap_.empty()) {
+        if (!pendingJobMap_.empty() || nextPacket_.second != 0) {
             Fail("missing orderId or unconsumed packet");
         }
     }
@@ -365,9 +401,11 @@ private:
     Completion &completion_; // 取得 Checker 的异步检查完成通知
     IpcUpdates &ipcUpdates_; // 查询 IPC 销毁影响的其它设备队列
 
-    std::mutex mutex_; // 保护接收线程与派发线程共享的 pendingJobMap_、nextOrderId_ 和 closing_
-    std::map<uint64_t, Job> pendingJobMap_; // 队列，保存已收齐但尚未派发的包，以进程内 orderId 为key
-    uint64_t nextOrderId_{1}; // 下一个必须派发的编号；较大编号先到时暂存到 pendingJobMap_ 里等待
+    std::mutex mutex_; // 保护接收线程与派发线程共享的 pendingJobMap_、nextPacket_ 和 closing_
+    // 全局号决定跨设备顺序，局部号只在一次成功同步后的回传组内排序
+    std::map<std::pair<uint64_t, uint32_t>, Job> pendingJobMap_;
+    std::pair<uint64_t, uint32_t> nextPacket_{1, 0};
+    std::thread::id groupConnection_; // 活动组所属连接，防止其它设备借用该顺序位置
     bool closing_{}; // 不再有新输入，派发连续包后检查缺号并退出
 
     std::condition_variable cv_; // 条件等待变量，下一个编号到达或开始收尾时唤醒派发线程

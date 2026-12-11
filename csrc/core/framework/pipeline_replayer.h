@@ -78,9 +78,6 @@ private:
     ReturnType ProcessMstxCrossNpuBarrier(const SanEvent& event);
     ReturnType ProcessGetRlsBufSyncEvent(const SanEvent& event);
 
-    // 缓存 MSTX SET_CROSS 计数（纯计数器，不涉及 VT，逻辑与基类相同）
-    void CacheMstxCrossSet(const SanEvent& event);
-
 private:
     // 事件处理相关容器
     EventContainer eventContainer_;
@@ -94,9 +91,6 @@ private:
 
     using CrossCoreBarrierDatabase = BarrierDatabase<CrossNpuBarrierConf, uint32_t>;
     CrossCoreBarrierDatabase crossCoreBarrier_;
-
-    // key: (addr, flagId), value: set 次数（纯计数，无 VT）
-    std::map<std::pair<uint64_t, uint64_t>, uint64_t> mstxSetCrossMap_;
 
     // key: (blockIdx, bufId), value: 累计 rls_buf 次数
     std::map<std::pair<uint32_t, uint64_t>, uint64_t> getRlsBufMap_;

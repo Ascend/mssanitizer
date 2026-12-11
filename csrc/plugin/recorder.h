@@ -511,12 +511,15 @@ AICORE_FUNC_HEAD void Recorder::UpdateSyncThreadCount(Record const &record)
     }
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+    auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
-    auto &blockInfo = memInfoBlockHead->blockInfo;
-    auto oldVal = AtomicAdd(&blockInfo.simtSyncThreadCount, 1);
+    auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);
+    __gm__ uint64_t *syncCntPtr = syncState != nullptr ?
+        &syncState->simtSyncThreadCount : &memInfoBlockHead->blockInfo.simtSyncThreadCount;
+    auto oldVal = AtomicAdd(syncCntPtr, 1);
     if (IsSimtLastThread(oldVal)) {
         check_.ClearSyncThreadState();
-        blockInfo.simtSyncThreadCount = 0;
+        *syncCntPtr = 0;
     }
     Flush(memInfoSimdBlock_);
 #endif
@@ -529,12 +532,15 @@ AICORE_FUNC_HEAD void Recorder::CopyShadowMemoryToMemInfo(Record const &record)
     if (memInfo_ == nullptr) { return; }
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+    auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
-    auto &blockInfo = memInfoBlockHead->blockInfo;
-    auto oldVal = AtomicAdd(&blockInfo.simtEndThreadCount, 1);
+    auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);
+    __gm__ uint64_t *endCntPtr = syncState != nullptr ?
+        &syncState->simtEndThreadCount : &memInfoBlockHead->blockInfo.simtEndThreadCount;
+    auto oldVal = AtomicAdd(endCntPtr, 1);
     if (IsSimtLastThread(oldVal)) {
         check_.CopyShadowMemoryToMemInfo();
-        blockInfo.simtEndThreadCount = 0;
+        *endCntPtr = 0;
     }
     Flush(memInfoSimdBlock_);
 #endif

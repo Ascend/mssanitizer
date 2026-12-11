@@ -701,7 +701,7 @@ struct Register {
     uint64_t vectorMask0 = ~0ULL;
     uint64_t vectorMask1 = ~0ULL;
     uint64_t ndParaConfig;
-    uint64_t cmpMaskAddr = ~0UL;
+    uint64_t reserved; // 不再使用，仅占位以保持结构体布局不变。新增字段可优先使用替换
     MaskMode maskMode;
     VaRegister va0;
     VaRegister va1;
@@ -906,6 +906,15 @@ struct ShadowMemoryHeapHeadImpl {
 
 using ShadowMemoryHeapHead = StructAlignBy<ShadowMemoryHeapHeadImpl, 64UL>;
 static_assert(sizeof(ShadowMemoryHeapHead) % 64UL == 0UL, "ShadowMemoryHeapHead size should aligned by 64 bytes");
+
+// 位于 shadowMemory 区域末尾 64 字节对齐处（由 Host aclrtMemset(0) 清零），与 RecordBlockHead 物理隔离，
+// 避免主标量 PIPE_S 写 RecordBlockHead 并 DCCI 整行刷回时覆盖 SIMT 线程原子累加计数
+struct SimtBlockSyncState {
+    uint64_t simtEndThreadCount{};
+    uint64_t simtSyncThreadCount{};
+    uint64_t reserved[6]{};
+};
+static_assert(sizeof(SimtBlockSyncState) == 64UL, "SimtBlockSyncState size should be 64 bytes");
 
 struct MstxCrossRecord {
     uint64_t addr;
@@ -1895,7 +1904,8 @@ struct MovL1UBRecord {
             (this->srcGap == record.srcGap) &&
             (this->dstGap == record.dstGap) &&
             (this->dstMemType == record.dstMemType) &&
-            (this->srcMemType == record.srcMemType);
+            (this->srcMemType == record.srcMemType) &&
+            (this->ubDestId == record.ubDestId);
     }
     uint64_t dst;
     uint64_t src;
@@ -1906,6 +1916,7 @@ struct MovL1UBRecord {
     uint16_t dstGap;
     MemType dstMemType;
     MemType srcMemType;
+    uint8_t ubDestId;
 };
 
 struct LoadImageRecord {
@@ -2203,6 +2214,7 @@ enum class MemInfoDesc : uint8_t {
     IPC_MEMORY,                 // IPCg共享内存
     OVERFLOW_ADDR,              // overflow地址信息
     PARA_BASE,                  // para_base地址信息
+    REGISTER_MAPPING,
 };
 
 /// 内存操作发生的位置

@@ -1410,6 +1410,124 @@ TEST(Checker, address_consumer_filters_real_memcheck_path_without_suppressing_ot
     EXPECT_EQ(message.find("illegal write of size 1"), message.rfind("illegal write of size 1"));
 }
 
+TEST(Checker, register_mapping_uses_normal_bounds_and_is_removed_after_free) {
+    constexpr uint64_t base = 0x8000;
+    struct Mode {
+        bool batch;
+        bool isKernelWithDBI;
+    };
+    const Mode modes[] = {{false, false}, {false, true}, {true, false}, {true, true}};
+    for (const auto &mode : modes) {
+        const bool batch = mode.batch;
+        SCOPED_TRACE(batch);
+        SCOPED_TRACE(mode.isKernelWithDBI);
+        Config config{.defaultCheck = true, .memCheck = true};
+        config.outOfBoundCheck = true;
+        std::stringstream output;
+        auto checker = MakeRealChecker(config, output, KernelType::MIX);
+        KernelSummary summary{};
+        summary.kernelType = KernelType::MIX;
+        summary.blockDim = 2;
+        summary.isKernelWithDBI = mode.isKernelWithDBI;
+        checker->SetKernelInfo(summary);
+
+        auto deviceAccess = [](RecordType type, uint64_t addr, uint64_t serialNo, uint16_t blockId) {
+            auto record = MakeScalarRecord(type, BlockType::AICUBE, AddressSpace::GM, serialNo, addr);
+            auto &access = record.payload.kernelRecord.payload.loadStoreRecord;
+            access.size = 8;
+            access.location.blockId = blockId;
+            return record;
+        };
+        auto gmStore = MakeScalarRecord(RecordType::STORE, BlockType::AIVEC, AddressSpace::GM, 5, 0x1000);
+        gmStore.payload.kernelRecord.payload.loadStoreRecord.size = 4;
+        auto overlapping = gmStore;
+        overlapping.payload.kernelRecord.serialNo = 6;
+        overlapping.payload.kernelRecord.payload.loadStoreRecord.location.blockId = 1;
+        auto allocation = MakeMemoryRecord();
+        allocation.payload.memoryRecord.side = MemOpSide::HOST;
+        checker->Do(allocation);
+        auto mapping = allocation;
+        mapping.payload.memoryRecord.dstAddr = base;
+        mapping.payload.memoryRecord.memSize = 32;
+        mapping.payload.memoryRecord.infoSrc = MemInfoSrc::BYPASS;
+        mapping.payload.memoryRecord.infoDesc = MemInfoDesc::REGISTER_MAPPING;
+        checker->Do(mapping);
+        SubmitRecords(*checker,
+            {deviceAccess(RecordType::ST_DEV, base, 1, 0), deviceAccess(RecordType::ST_DEV, base, 2, 1),
+                deviceAccess(RecordType::ST_DEV, base + 28, 3, 0), deviceAccess(RecordType::ST_DEV, base + 64, 4, 0),
+                gmStore, overlapping, deviceAccess(RecordType::LD_DEV, base, 7, 1), MakeKernelFinishRecord()},
+            batch);
+        EXPECT_NE(
+            output.str().find("====== ERROR: illegal write of size 4\n======    at 0x801c on GM"), std::string::npos)
+            << output.str();
+        EXPECT_EQ(GetDetectInfoNum(output.str(), "illegal read"), 0) << output.str();
+        EXPECT_EQ(GetDetectInfoNum(output.str(), "illegal write of size 8"), 1) << output.str();
+        EXPECT_NE(output.str().find("at 0x8040 on GM"), std::string::npos) << output.str();
+        EXPECT_EQ(GetDetectInfoNum(output.str(), "out of bounds of size 4"), 1) << output.str();
+        EXPECT_EQ(GetDetectInfoNum(output.str(), "out of bounds of size 8"), 1) << output.str();
+        EXPECT_NE(
+            output.str().find("====== WARNING: out of bounds of size 8\n======    at 0x8000 on GM"), std::string::npos)
+            << output.str();
+
+        mapping.payload.memoryRecord.type = MemOpType::FREE;
+        mapping.payload.memoryRecord.memSize = 0;
+        checker->Do(mapping);
+        SetCheckerContext(*checker, DeviceType::ASCEND_910B1, KernelType::MIX, 1);
+        checker->SetKernelInfo(summary);
+        SubmitRecords(*checker, {deviceAccess(RecordType::LD_DEV, base, 8, 0), MakeKernelFinishRecord()}, batch);
+        EXPECT_NE(
+            output.str().find("====== ERROR: illegal read of size 8\n======    at 0x8000 on GM"), std::string::npos)
+            << output.str();
+        checker->Finish();
+    }
+}
+
+TEST(Checker, dbi_initcheck_uses_register_mapping_store_record) {
+    ScopedInitcheckAddressSpace selection(InitcheckAddressSpaceBit(AddressSpace::GM));
+    constexpr uint64_t controlBase = 0x8000;
+    constexpr uint64_t controlSize = 32;
+    constexpr uint64_t readSize = 8;
+    for (bool batch : {false, true}) {
+        for (bool reportStore : {false, true}) {
+            SCOPED_TRACE(batch);
+            SCOPED_TRACE(reportStore);
+            std::stringstream output;
+            auto checker = MakeRealChecker(Config{.defaultCheck = true, .initCheck = true}, output, KernelType::MIX);
+            KernelSummary summary{};
+            summary.kernelType = KernelType::MIX;
+            summary.blockDim = 2;
+            summary.isKernelWithDBI = true;
+            checker->SetKernelInfo(summary);
+
+            auto allocation = MakeMemoryRecord();
+            allocation.payload.memoryRecord.side = MemOpSide::HOST;
+            checker->Do(allocation);
+            auto mapping = allocation;
+            mapping.payload.memoryRecord.dstAddr = controlBase;
+            mapping.payload.memoryRecord.memSize = controlSize;
+            mapping.payload.memoryRecord.infoSrc = MemInfoSrc::BYPASS;
+            mapping.payload.memoryRecord.infoDesc = MemInfoDesc::REGISTER_MAPPING;
+            checker->Do(mapping);
+            if (reportStore) {
+                auto init = mapping;
+                init.payload.memoryRecord.type = MemOpType::STORE;
+                checker->Do(init);
+            }
+
+            auto controlRead = MakeScalarRecord(
+                RecordType::LD_DEV, BlockType::AICUBE, AddressSpace::GM, 1, controlBase + controlSize - readSize);
+            controlRead.payload.kernelRecord.payload.loadStoreRecord.size = readSize;
+            auto ordinaryRead = MakeScalarRecord(
+                RecordType::LOAD, BlockType::AICUBE, AddressSpace::GM, 2, allocation.payload.memoryRecord.dstAddr);
+            SubmitRecords(*checker, {controlRead, ordinaryRead, MakeKernelFinishRecord()}, batch);
+
+            EXPECT_EQ(GetDetectInfoNum(output.str(), "uninitialized read"), reportStore ? 1 : 2) << output.str();
+            EXPECT_EQ(output.str().find("at 0x8018 on GM") != std::string::npos, !reportStore) << output.str();
+            EXPECT_NE(output.str().find("at 0x1000 on GM"), std::string::npos) << output.str();
+        }
+    }
+}
+
 TEST(Checker, address_consumer_reports_real_mstx_tensor_bounds_error) {
     std::stringstream ss;
     auto checker = MakeRealChecker(Config{.defaultCheck = true, .memCheck = true}, ss, KernelType::AIVEC);
