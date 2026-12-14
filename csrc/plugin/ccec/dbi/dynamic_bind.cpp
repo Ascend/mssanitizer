@@ -14,15 +14,22 @@
  * See the Mulan PSL v2 for more details.
  * ------------------------------------------------------------------------- */
 
+#include <string>
+#include <utility>
 #include <vector>
 #include "MSBit.h"
 
 extern "C" {
 // ccec type, stub function name, stub function args index
 struct BindStub {
+    BindStub(InstrType type, std::string funcName, std::vector<uint16_t> mask,
+             InstrForArch arch = InstrForArch::ARCH_ALL)
+        : instrType(type), injectedFuncName(std::move(funcName)), paraMask(std::move(mask)), archMask(arch) {}
+
     InstrType instrType;
     const std::string injectedFuncName;
     const std::vector<uint16_t> paraMask;
+    InstrForArch archMask;
 };
 
 std::vector<BindStub> bindStubs{
@@ -331,6 +338,15 @@ std::vector<BindStub> bindStubs{
     {InstrType::MAD_MX_E4M3_E5M2, "__sanitizer_report_mad_mx_e4m3_e5m2", {0, 1, 2, 3}},
     {InstrType::MAD_MX_E5M2_E4M3, "__sanitizer_report_mad_mx_e5m2_e4m3", {0, 1, 2, 3}},
     {InstrType::MAD_MX_E5M2_E5M2, "__sanitizer_report_mad_mx_e5m2_e5m2", {0, 1, 2, 3}},
+    {InstrType::MAD_MX_E4M3_E1M2X2, "__sanitizer_report_mad_mx_e4m3_e1m2", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_E4M3_E2M1X2, "__sanitizer_report_mad_mx_e4m3_e2m1", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_E5M2_E1M2X2, "__sanitizer_report_mad_mx_e5m2_e1m2", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_E5M2_E2M1X2, "__sanitizer_report_mad_mx_e5m2_e2m1", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_HIF4X2_HIF4X2, "__sanitizer_report_mad_mx_hif4_hif4", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_E4M3_HIF4X2, "__sanitizer_report_mad_mx_e4m3_hif4", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_E5M2_HIF4X2, "__sanitizer_report_mad_mx_e5m2_hif4", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_F16_E2M1X2, "__sanitizer_report_mad_mx_f16_e2m1", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::MAD_MX_BF16_E2M1X2, "__sanitizer_report_mad_mx_bf16_e2m1", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
     /// cube_instructions.cpp end
 
     /// sync_instructions.cpp start
@@ -404,7 +420,7 @@ std::vector<BindStub> bindStubs{
 void MSBitAtInit()
 {
     for (auto &stub : bindStubs) {
-        Bind(stub.instrType, stub.injectedFuncName, stub.paraMask);
+        Bind(stub.instrType, stub.injectedFuncName, stub.paraMask, InstrForCore::MIX, stub.archMask);
     }
 }
 }

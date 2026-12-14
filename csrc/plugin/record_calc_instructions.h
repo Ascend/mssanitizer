@@ -1091,6 +1091,50 @@ AICORE_FUNC_HEAD void RecordMmadA5(EXTRA_PARAMS_DEC, __cc__ void *dst, __ca__ vo
     recorder.DumpRecord<RecordType::MMAD_A5>(record);
 }
 
+template<DetailedDataType src0Dtype, DetailedDataType src1Dtype>
+AICORE_FUNC_HEAD void RecordMmadMxA6(EXTRA_PARAMS_DEC, __cc__ void *dst, __ca__ void *src0, __cb__ void *src1,
+                                     uint64_t config, uint16_t src0Align = 512, uint16_t src1Align = 512)
+{
+    if (InvalidMemInfo(memInfo)) {
+        return;
+    }
+    uint64_t blockIdx = GetBlockIdx();
+    MmadA5Record record{};
+    record.src0Dtype = src0Dtype;
+    record.src1Dtype = src1Dtype;
+    record.location.blockId = blockIdx;
+    record.dst = GetUintFromConf<31, 0>(reinterpret_cast<uint64_t>(dst));
+    // A6 MMAD_MX 的 Xn/Xm 高 32 位携带 ScaleA/ScaleB(L0A_MX/L0B_MX) 独立缓冲地址，低 32 位为 L0A/L0B 矩阵地址；
+    // 当前 AddressSpace 尚未建模 L0A_MX/L0B_MX，仅截取低 32 位避免 L0A/L0B 误报越界，Scale 空间检测后续补充。
+    record.src0 = GetUintFromConf<31, 0>(reinterpret_cast<uint64_t>(src0));
+    record.src1 = GetUintFromConf<31, 0>(reinterpret_cast<uint64_t>(src1));
+    SET_RECORD_LOCATION(record);
+    record.m = GetUintFromConf<11, 0>(config);
+    record.k = GetUintFromConf<23, 12>(config);
+    record.n = GetUintFromConf<35, 24>(config);
+    record.enUnitFlag = GetUintFromConf<56, 55>(config) > 1; // 2&3 means enable unit-flag
+
+    bool enGEMV = GetUintFromConf<61, 61>(config) == 0;
+    uint16_t k0A = 256 / GetDataBits(src0Dtype);
+    uint16_t k0B = 256 / GetDataBits(src1Dtype);
+    uint32_t m = CeilToFractal(record.m, FRACTAL_SIZE16);
+    uint32_t kA = CeilToFractal(record.k, k0A); // k is 32B align
+    uint32_t kB = CeilToFractal(record.k, k0B);
+    uint32_t n = CeilToFractal(record.n, FRACTAL_SIZE16);
+    record.cmatrixSource = GetUintFromConf<62, 62>(config);
+    record.cmatrixInitVal = GetUintFromConf<63, 63>(config);
+    record.src0BlockNum = m * kA;
+    if (enGEMV && record.m == 1) {
+        record.src0BlockNum /= 16; // GEMV 模式下 src0 会从 1*k 的矩阵变为 16*(k/16) 的矩阵；dst矩阵会从 1*n 变为 16*n
+    }
+    record.src1BlockNum = n * kB;
+    record.src0AlignSize = src0Align;
+    record.src1AlignSize = src1Align;
+    record.dstBlockNum = m * n;
+    Recorder recorder(memInfo, blockIdx);
+    recorder.DumpRecord<RecordType::MMAD_A5>(record);
+}
+
 template<RecordType recordType, InstrName instrName = InstrName::NONE, typename TO, typename TI>
 AICORE_FUNC_HEAD void RecordReduceOpConfigFunc(EXTRA_PARAMS_DEC,
     __ubuf__ TO *dst, __ubuf__ TI *src, uint64_t config, uint16_t dstRepeatLength, uint8_t dstBlockNum,

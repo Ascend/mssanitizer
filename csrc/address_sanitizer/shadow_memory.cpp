@@ -204,8 +204,8 @@ ErrorMsgList ShadowMemory::LoadNBytes(MemOpRecordForShadow memOpRecordForShadow,
         return msgList;
     }
 
-    // 当前 SIMD VF 指令无法插桩，向量对 UB 的写无法进入 shadow，对应初始化动作无法感知会始终上报告警，暂时关闭对应场景的检测
-    if (initCheck && space == AddressSpace::UB && IsAscend95(deviceType_)) {
+    // A5/A6 当前 SIMD VF 指令无法插桩，向量对 UB 的写无法进入 shadow，对应初始化动作无法感知会始终上报告警，暂时关闭对应场景的检测
+    if (initCheck && space == AddressSpace::UB && (IsAscend95(deviceType_) || IsAscend96(deviceType_))) {
         return msgList;
     }
 

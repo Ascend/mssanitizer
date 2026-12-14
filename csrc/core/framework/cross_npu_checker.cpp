@@ -167,8 +167,8 @@ bool CrossNpuChecker::CheckFilter(DeviceInfoSummary const &deviceInfo, KernelSum
         return true;
     }
 
-    // Ascend95 已全部改为动态插桩，都要处理
-    if (IsAscend95(deviceInfo.device)) {
+    // Ascend95/96 已全部改为动态插桩，都要处理
+    if (IsAscend95(deviceInfo.device) || IsAscend96(deviceInfo.device)) {
         return true;
     }
 

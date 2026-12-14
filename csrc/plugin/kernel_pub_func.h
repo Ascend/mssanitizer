@@ -56,7 +56,7 @@ AICORE_FUNC_HEAD uint64_t GetSysVaBase()
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1 // AICORE
 
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
     using namespace __cce_scalar;
     return get_sys_va_base();
 #else
@@ -73,7 +73,7 @@ AICORE_FUNC_HEAD uint64_t GetStackPhyBase()
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1 // AICORE
 
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
     using namespace __cce_scalar;
     return get_stack_phy_base();
 #else
@@ -247,7 +247,7 @@ AICORE_FUNC_HEAD void CopyRecordToGm(__gm__ Record *gmRecord, Record const *stac
 AICORE_FUNC_HEAD void Flush(__gm__ uint8_t *gm)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+#if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
         using namespace __cce_scalar;
         dcci((__gm__ uint64_t*)gm, ENTIRE_DATA_CACHE, CACHELINE_ALL);
 #else
@@ -259,7 +259,7 @@ AICORE_FUNC_HEAD void Flush(__gm__ uint8_t *gm)
 AICORE_FUNC_HEAD void FlushRange(__gm__ uint8_t *gm, uint64_t byteCount) {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
     while (byteCount != 0U) {
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
         using namespace __cce_scalar;
         dcci(gm, 0);
 #else
@@ -296,6 +296,7 @@ AICORE_FUNC_HEAD uint32_t GetAlignSizeByDataType(DetailedDataType dataType)
         case DetailedDataType::B4:
         case DetailedDataType::E1M2:
         case DetailedDataType::E2M1:
+        case DetailedDataType::HIF4:
         case DetailedDataType::B8:
         case DetailedDataType::S8:
         case DetailedDataType::U8:
@@ -334,6 +335,7 @@ AICORE_FUNC_HEAD uint64_t GetDataBits(DetailedDataType type)
         case DetailedDataType::B4:
         case DetailedDataType::E1M2:
         case DetailedDataType::E2M1:
+        case DetailedDataType::HIF4:
             return 4UL;
         case DetailedDataType::B8:
         case DetailedDataType::S8:

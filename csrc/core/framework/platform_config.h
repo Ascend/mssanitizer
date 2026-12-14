@@ -33,6 +33,7 @@ constexpr uint32_t ASCEND_910B_PRIVATE_SIZE = 75 * AI_CORE_STACK_SIZE;
 constexpr uint32_t ASCEND_910A_PRIVATE_SIZE = 32 * AI_CORE_STACK_SIZE;
 constexpr uint32_t ASCEND_310P_PRIVATE_SIZE = 18 * AI_CORE_STACK_SIZE;
 constexpr uint32_t ASCEND_950_PRIVATE_SIZE = 108 * AI_CORE_STACK_SIZE;
+constexpr uint32_t ASCEND_960_PRIVATE_SIZE = 160 * AI_CORE_STACK_SIZE;
 constexpr uint32_t GB_TO_BYTES = 1024 * 1024 * 1024;
 
 struct ChipInfo {
@@ -60,6 +61,11 @@ inline bool HasSubBlocks(DeviceType deviceType)
 inline bool IsAscend95(DeviceType deviceType)
 {
     return deviceType > DeviceType::ASCEND_950_START && deviceType < DeviceType::ASCEND_950_END;
+}
+
+inline bool IsAscend96(DeviceType deviceType)
+{
+    return deviceType > DeviceType::ASCEND_960_START && deviceType < DeviceType::ASCEND_960_END;
 }
 
 /// 芯片内存信息，通过 ${ASCEND_HOME_PATH}/compiler/data/platform_config 路径获取
@@ -185,6 +191,33 @@ const std::unordered_map<DeviceType, ChipInfo> CHIP_INFO_MAP = {
     {DeviceType::ASCEND_950_DEFAULT,
         {36U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 256 * KB_TO_BYTES, 32U,
             ASCEND_950_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_961BY,
+        {8U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_966B7,
+        {54U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_966B8,
+        {54U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_968B7,
+        {64U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_969B5,
+        {68U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960DT_969B7,
+        {68U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960PR_963A1,
+        {32U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960PR_969A1,
+        {80U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
+    {DeviceType::ASCEND_960_DEFAULT,
+        {80U, 64 * KB_TO_BYTES, 64 * KB_TO_BYTES, 256 * KB_TO_BYTES, 512 * KB_TO_BYTES, 384 * KB_TO_BYTES, 32U,
+            ASCEND_960_PRIVATE_SIZE, 128ULL * GB_TO_BYTES}},
 };
 
 const std::unordered_map<std::string, uint16_t> ALIGN_MAP = {

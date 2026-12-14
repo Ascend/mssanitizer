@@ -90,7 +90,7 @@ std::vector<SanitizerTool> GetEnabledSanitizerTools(Config const &config)
 
 bool IsSanitizerToolSupportDBI(DeviceType deviceType, SanitizerTool tool)
 {
-    if (IsAscend95(deviceType)) {
+    if (IsAscend95(deviceType) || IsAscend96(deviceType)) {
         return true;
     }
     return tool == SanitizerTool::MEMCHECK;
@@ -186,7 +186,7 @@ inline bool Checker::IsNeedFilterDbi(uint8_t toolIdx) const {
         return false;
     }
 
-    if (IsAscend95(this->deviceType_)) {
+    if (IsAscend95(this->deviceType_) || IsAscend96(this->deviceType_)) {
         // 已全部改为动态插桩，都要处理
         return false;
     }

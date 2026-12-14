@@ -1529,6 +1529,7 @@ std::ostream &operator<<(std::ostream &os, DetailedDataType type)
         {DetailedDataType::F16X2, "F16X2"},
         {DetailedDataType::BF16X2, "BF16X2"},
         {DetailedDataType::F32, "F32"},
+        {DetailedDataType::HIF4, "HIF4"},
     };
     auto it = DATA_TYPE_STR.find(type);
     return os << (it == DATA_TYPE_STR.end() ? "Unknown" : it->second);

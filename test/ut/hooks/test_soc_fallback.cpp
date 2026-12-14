@@ -43,8 +43,11 @@ TEST_F(SocFallbackTest, default_devices_have_valid_specs) {
         EXPECT_EQ(1U, Sanitizer::CHIP_INFO_MAP.count(device));
         EXPECT_TRUE(Sanitizer::HasSubBlocks(device));
     }
+    EXPECT_EQ(1U, Sanitizer::CHIP_INFO_MAP.count(Sanitizer::DeviceType::ASCEND_960_DEFAULT));
     EXPECT_TRUE(Sanitizer::IsAscend95(Sanitizer::DeviceType::ASCEND_950_DEFAULT));
     EXPECT_FALSE(Sanitizer::IsAscend95(Sanitizer::DeviceType::ASCEND_910B_DEFAULT));
+    EXPECT_TRUE(Sanitizer::IsAscend96(Sanitizer::DeviceType::ASCEND_960_DEFAULT));
+    EXPECT_FALSE(Sanitizer::IsAscend96(Sanitizer::DeviceType::ASCEND_950_DEFAULT));
 }
 
 } // namespace

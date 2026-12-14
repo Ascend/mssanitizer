@@ -158,6 +158,15 @@ AICORE_FUNC_HEAD uint64_t CalcDumpBlockIdx(BlockType &blockType, uint64_t blockI
         blockType = BlockType::AICUBE;
         dumpIdx += (blockIdx + 1) * (C220_MIX_SUB_BLOCKDIM - 1);
     }
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    // A6(dav-920r1) 当前 LaunchInitFinalize 按非展开槽位分配(dumpIdx == blockIdx)，仅区分 Cube/Vec/Mix 核类型
+#if defined(__DAV_CUBE__) && !defined(__DAV_VEC__)
+    blockType = BlockType::AICUBE;
+#elif defined(__DAV_VEC__) && !defined(__DAV_CUBE__)
+    blockType = BlockType::AIVEC;
+#else
+    blockType = BlockType::AICORE;
+#endif
 #elif defined(__DAV_M200__) || defined(__DAV_M200_VEC__)
     blockType = BlockType::AICORE;
 #endif // DAV

@@ -126,6 +126,35 @@ TEST(ShadowMemory, load_nbytes_on_uninitialized_private_on_ascend95_expect_get_u
     ASSERT_EQ(errors[0].auxData.nBadBytes, TEST_ADDR);
 }
 
+// A6(Ascend96) 设备同样存在 SIMD VF 写 UB 无法进入 shadow 的限制，UB 未初始化读应被抑制，PRIVATE 仍正常检出
+TEST(ShadowMemory, load_nbytes_uninitialized_ub_on_ascend96_expect_no_error)
+{
+    ShadowMemory sm;
+    auto it = CHIP_INFO_MAP.find(DeviceType::ASCEND_960_DEFAULT);
+    ASSERT_NE(it, CHIP_INFO_MAP.cend());
+    sm.Init(it->first, it->second);
+    ASSERT_TRUE(sm.IsReady());
+    MemOpRecordForShadow memOpRecordForShadow(AddressSpace::UB, TEST_ALIGNED_ADDR, TEST_ALIGNED_ADDR, 0);
+    ErrorMsgList errors = sm.LoadNBytes(memOpRecordForShadow, true);
+    ASSERT_EQ(errors.size(), 0);
+}
+
+TEST(ShadowMemory, load_nbytes_on_uninitialized_private_on_ascend96_expect_get_uninitialized_read_error)
+{
+    ShadowMemory sm;
+    auto it = CHIP_INFO_MAP.find(DeviceType::ASCEND_960_DEFAULT);
+    ASSERT_NE(it, CHIP_INFO_MAP.cend());
+    sm.Init(it->first, it->second);
+    ASSERT_TRUE(sm.IsReady());
+    MemOpRecordForShadow memOpRecordForShadow(AddressSpace::PRIVATE, TEST_ADDR, TEST_ADDR, 0);
+    ErrorMsgList errors = sm.LoadNBytes(memOpRecordForShadow, true);
+    ASSERT_EQ(errors.size(), 1);
+    ASSERT_TRUE(errors[0].isError);
+    ASSERT_EQ(errors[0].type, MemErrorType::UNINITIALIZED_READ);
+    ASSERT_EQ(errors[0].auxData.badAddr.addr, TEST_ADDR);
+    ASSERT_EQ(errors[0].auxData.nBadBytes, TEST_ADDR);
+}
+
 TEST(ShadowMemory, free_out_of_bounds_and_double_free_expect_get_illegal_free_error)
 {
     ShadowMemory sm;

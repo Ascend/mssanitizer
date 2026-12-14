@@ -447,6 +447,7 @@ enum class DetailedDataType : uint8_t {
     F16X2,
     BF16X2,
     F32,
+    HIF4,
 };
 
 /// 此枚举定义与编译器内置类型 pad_t 保持一致
