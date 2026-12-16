@@ -20,7 +20,7 @@
 
 using namespace Sanitizer;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
 
 SANITIZER_REPORT(set_vector_mask_0, uint64_t reg_idx, uint64_t reg_value) {
     (void)reg_idx;

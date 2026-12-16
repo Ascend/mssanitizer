@@ -41,7 +41,7 @@ AICORE_FUNC_HEAD void SimtRecordLoadStoreEvent(EXTRA_PARAMS_DEC, AddressSpace sp
     record.space = space;
     record.detailedDataType = detailedDataType;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     record.threadLoc.idX = GetThreadIdX();
     record.threadLoc.idY = GetThreadIdY();
     record.threadLoc.idZ = GetThreadIdZ();
@@ -71,7 +71,7 @@ AICORE_FUNC_HEAD void SimtRecordAtomEvent(EXTRA_PARAMS_DEC, AddressSpace space, 
     record.detailedDataType = detailedDataType;
     record.option = option;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     record.threadLoc.idX = GetThreadIdX();
     record.threadLoc.idY = GetThreadIdY();
     record.threadLoc.idZ = GetThreadIdZ();
@@ -94,7 +94,7 @@ AICORE_FUNC_HEAD void SimtRecordSyncEvent(EXTRA_PARAMS_DEC)
     SimtEmptyRecord record{};
     record.location.blockId = blockIdx;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     record.threadLoc.idX = GetThreadIdX();
     record.threadLoc.idY = GetThreadIdY();
     record.threadLoc.idZ = GetThreadIdZ();
@@ -125,7 +125,7 @@ AICORE_FUNC_HEAD void SimtRecordEmptyEvent<RecordType::SIMT_END>(EXTRA_PARAMS_DE
     SimtEmptyRecord record{};
     record.location.blockId = blockIdx;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     record.threadLoc.idX = GetThreadIdX();
     record.threadLoc.idY = GetThreadIdY();
     record.threadLoc.idZ = GetThreadIdZ();

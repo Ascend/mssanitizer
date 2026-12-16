@@ -1243,7 +1243,8 @@ std::ostream &operator<<(std::ostream &os, BroadcastRecord const &record)
 std::ostream &operator<<(std::ostream &os, DcPreloadRecord const &record)
 {
     return os << record.location << ", " << "addr:0x" << std::hex << record.addr << std::dec << ";"
-              << "offset:" << record.offset << ";" << "space:" << record.space;
+              << "offset:" << record.offset << ";" << "space:" << record.space << ";"
+              << "cacheLineNum:" << static_cast<uint32_t>(record.cacheLineNum);
 }
 
 std::ostream &operator<<(std::ostream &os, ScatterVnchwconvRecord const &record)

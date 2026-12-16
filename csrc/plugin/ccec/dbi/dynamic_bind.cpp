@@ -195,10 +195,14 @@ std::vector<BindStub> bindStubs{
     {InstrType::LD_DEV_B32, "__sanitizer_report_ld_dev_b32", {1, 2}},
     {InstrType::LD_DEV_B16, "__sanitizer_report_ld_dev_b16", {1, 2}},
     {InstrType::LD_DEV_B8, "__sanitizer_report_ld_dev_b8", {1, 2}},
-    {InstrType::SCALAR_ATOM_U32, "__sanitizer_report_scalar_atom_u32", {1}},
-    {InstrType::SCALAR_ATOM_S32, "__sanitizer_report_scalar_atom_s32", {1}},
-    {InstrType::SCALAR_ATOM_U64, "__sanitizer_report_scalar_atom_u64", {1}},
-    {InstrType::SCALAR_ATOM_S64, "__sanitizer_report_scalar_atom_s64", {1}},
+    {InstrType::SCALAR_ATOM_U32, "__sanitizer_report_scalar_atom_u32", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_S32, "__sanitizer_report_scalar_atom_s32", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_U64, "__sanitizer_report_scalar_atom_u64", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_S64, "__sanitizer_report_scalar_atom_s64", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_U32_A6, "__sanitizer_report_scalar_atom_u32", {1}, InstrForArch::ARCH_920R1},
+    {InstrType::SCALAR_ATOM_S32_A6, "__sanitizer_report_scalar_atom_s32", {1}, InstrForArch::ARCH_920R1},
+    {InstrType::SCALAR_ATOM_U64_A6, "__sanitizer_report_scalar_atom_u64", {1}, InstrForArch::ARCH_920R1},
+    {InstrType::SCALAR_ATOM_S64_A6, "__sanitizer_report_scalar_atom_s64", {1}, InstrForArch::ARCH_920R1},
     {InstrType::SCALAR_RED_U32, "__sanitizer_report_scalar_red_u32", {0}},
     {InstrType::SCALAR_RED_S32, "__sanitizer_report_scalar_red_s32", {0}},
     {InstrType::SCALAR_RED_F16, "__sanitizer_report_scalar_red_f16", {0}},
@@ -211,8 +215,10 @@ std::vector<BindStub> bindStubs{
     /// dcci.cpp end
 
     /// dc_preload.cpp start
-    {InstrType::DC_PRELOAD, "__sanitizer_report_dc_preload", {0, 1}},
-    {InstrType::DC_PRELOADI, "__sanitizer_report_dc_preloadi", {0, 1}},
+    {InstrType::DC_PRELOAD, "__sanitizer_report_dc_preload", {0, 1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::DC_PRELOADI, "__sanitizer_report_dc_preloadi", {0, 1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::DC_PRELOAD_A6, "__sanitizer_report_dc_preload", {0, 1}, InstrForArch::ARCH_920R1},
+    {InstrType::DC_PRELOADI_A6, "__sanitizer_report_dc_preloadi", {0, 1}, InstrForArch::ARCH_920R1},
     /// dc_preload.cpp end
 
     /// simt_load_store.cpp start

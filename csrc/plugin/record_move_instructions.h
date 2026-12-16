@@ -38,7 +38,7 @@ AICORE_FUNC_HEAD uint64_t StackAddrTransform(uint64_t addr)
     // 310P的地址范围为0x40000 ~ 0x40000 + 0x4000
     uint64_t transformedAddr = addr;
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
     transformedAddr = addr - GetSysVaBase() - 0x100000; // 对地址做偏移，偏移后的值作为后续的地址输入。
 #elif defined(__DAV_M200__) || (defined __DAV_M200_VEC__)
     transformedAddr = addr - 0x40000;
@@ -60,7 +60,7 @@ AICORE_FUNC_HEAD void RecordLoadStoreEvent(EXTRA_PARAMS_DEC, AddressSpace space,
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
     recorder.SetParaBaseAddr(get_para_base());
 // 目前只有c310的动态插桩会启动extra的信息写入
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__) && defined(BUILD_DYNAMIC_PROBE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__) && defined(BUILD_DYNAMIC_PROBE)
     if (recordType == RecordType::LDP || recordType == RecordType::LD || recordType == RecordType::LD_IO ||
         recordType == RecordType::LD_DEV) {
         recorder.ProcessParaBaseAddr();
@@ -86,7 +86,7 @@ AICORE_FUNC_HEAD void RecordLoadStoreEvent(EXTRA_PARAMS_DEC, AddressSpace space,
             auto head = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo);
             bool recordPrivate = head->checkParms.initcheck;
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
             // A2/A3/A5 的静态、动态插桩 均在开启 memcheck 时保留 PRIVATE 记录。
             recordPrivate = recordPrivate || head->checkParms.memcheck;
 #endif
@@ -101,7 +101,7 @@ AICORE_FUNC_HEAD void RecordLoadStoreEvent(EXTRA_PARAMS_DEC, AddressSpace space,
     record.addr = addr;
     /// 有同名函数时，mix算子链接时会优先链接cube.o中的函数，会导致mix算子load/store指令越界，这里需保证vec/cube函数逻辑相同
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
     if (space == AddressSpace::UB) {
         record.addr = GetUintFromConf<18, 0>(record.addr);
     }
@@ -695,7 +695,8 @@ AICORE_FUNC_HEAD void RecordBroadcastEvent(EXTRA_PARAMS_DEC, uint64_t dst, uint6
                                                             lenBurst, srcGap, dstGap, enableRepeat);
 }
 
-AICORE_FUNC_HEAD void RecordDcPreloadEvent(EXTRA_PARAMS_DEC, AddressSpace space, uint64_t src, int64_t offset)
+AICORE_FUNC_HEAD void RecordDcPreloadEvent(EXTRA_PARAMS_DEC, AddressSpace space, uint64_t src, int64_t offset,
+                                           uint8_t cacheLineNum = 1U)
 {
     if (InvalidMemInfo(memInfo)) {
         return;
@@ -715,11 +716,26 @@ AICORE_FUNC_HEAD void RecordDcPreloadEvent(EXTRA_PARAMS_DEC, AddressSpace space,
     record.offset = offset;
     record.space = space;
     record.addr = GmAddrSubOffset(memInfo, MemType::GM, src);
+    record.cacheLineNum = cacheLineNum;
     record.location.blockId = blockIdx;
     SET_RECORD_LOCATION(record);
 
     Recorder recorder(memInfo, blockIdx);
     recorder.DumpRecord<RecordType::DC_PRELOAD>(record);
+}
+
+// A6(dav-920r1) DC_PRELOAD/DC_PRELOADI: 基址按 64B 对齐 {Xn[63:6], 6'h0}，第 2 操作数改为预取 cacheline 数 (count[5:0] + 1)；
+// Device 侧保留单条 DcPreloadRecord 并记录 cacheLineNum，Host 侧按 64B 步长展开为 N 条 blockSize = 0 校验事件。
+// 硬件实际使用的预取基址 = Xn 的 [63:6] 位  ‖  6 个 0
+//                         └── 保留 ──┘    └─ 强制清零 ─┘
+AICORE_FUNC_HEAD void RecordDcPreloadEventA6(EXTRA_PARAMS_DEC, uint64_t src, uint64_t lineCountMinusOne)
+{
+    constexpr uint64_t DC_PRELOAD_ALIGN_MASK = ~(CACHE_LINE_SIZE - 1ULL);             // 清掉低 6 位
+    constexpr uint64_t DC_PRELOAD_COUNT_MASK = 0x3FULL;                               // count[5:0]，对应 1~64 条 cacheline
+    uint64_t alignedAddr = src & DC_PRELOAD_ALIGN_MASK;  // 等价于 {Xn[63:6], 6'h0}
+    AddressSpace space = RemapAddress(alignedAddr);
+    uint8_t cacheLineNum = static_cast<uint8_t>((lineCountMinusOne & DC_PRELOAD_COUNT_MASK) + 1ULL);
+    RecordDcPreloadEvent(EXTRA_PARAMS, space, alignedAddr, 0, cacheLineNum);
 }
 
 template<MemType srcMemType, MemType dstMemType, DataType dataType, typename T>
@@ -1316,7 +1332,7 @@ AICORE_FUNC_HEAD void RecordMovBtEvent(EXTRA_PARAMS_DEC, uint64_t dst, uint64_t 
 }
 
 // 当前编译目标是否为 Ascend950 Fixpipe 架构
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
 #define IS_ASCEND950_FIXPIPE_ARCH true
 #else
 #define IS_ASCEND950_FIXPIPE_ARCH false

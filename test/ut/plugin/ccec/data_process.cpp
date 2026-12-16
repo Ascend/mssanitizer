@@ -251,7 +251,7 @@ bool IsEqual(DecompressHeaderRecord const &lhs, DecompressHeaderRecord const &rh
 bool IsEqual(DcPreloadRecord const &lhs, DcPreloadRecord const &rhs)
 {
     return lhs.location == rhs.location && (lhs.addr == rhs.addr) && (lhs.offset == rhs.offset) &&
-        (lhs.space == rhs.space);
+        (lhs.space == rhs.space) && (lhs.cacheLineNum == rhs.cacheLineNum);
 }
 
 bool IsEqual(BroadcastRecord const &lhs, BroadcastRecord const &rhs)

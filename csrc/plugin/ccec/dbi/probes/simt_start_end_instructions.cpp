@@ -16,7 +16,9 @@
 
 #include "core/framework/record_defs.h"
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(ENABLE_DAV_920R1_SIMT))) && \
+    defined(__DAV_VEC__)
 #define SIMT_MODE  // 开启simt模式
 #include "plugin/record_simt_instructions.h"
 using namespace Sanitizer;

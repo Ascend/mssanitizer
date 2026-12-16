@@ -24,7 +24,7 @@ namespace Sanitizer {
 
 using namespace OnlineShadowMemory;
 
-#if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)) || defined(__BUILD_TESTS__)
+#if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)) || defined(__BUILD_TESTS__)
 
 enum class ErrorCode : uint64_t {
     // for MultiLayerTable
@@ -537,7 +537,7 @@ public:
 
     AICORE_FUNC_HEAD uint64_t GetSimtCallPc() const
     {
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
         auto idx = simdBlockHead_->simtState.simtEndCount % SIMT_CALL_PC_ARR_SIZE;
         return simdBlockHead_->blockInfo.simtCallPcArr[idx];
 #endif

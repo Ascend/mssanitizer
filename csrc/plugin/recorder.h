@@ -48,7 +48,7 @@ AICORE_FUNC_HEAD bool IsTargetIntrinsic(__gm__ uint8_t *memInfo, int16_t blockId
             recordType == RecordType::WAIT_INTRA_BLOCK || recordType == RecordType::WAIT_INTRA_BLOCKI ||
             recordType == RecordType::WAIT_INTRA_BLOCK_V || recordType == RecordType::WAIT_INTRA_BLOCKI_V) {
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
         return true;
 #endif
     }
@@ -180,7 +180,7 @@ AICORE_FUNC_HEAD uint64_t CalcMemInfoOffset(__gm__ RecordGlobalHead *head, uint6
     int16_t checkBlockId = head->checkParms.checkBlockId;
     uint32_t cacheSize = head->checkParms.cacheSize;
     uint64_t simdHeadSize = GetRecordHeadSize(hostMemoryNum, peerMemoryNum);
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
     uint64_t threadId = GetThreadId();
     threadOffset = head->offsetInfo.simtErrorInfo.offset +
         threadId * (head->offsetInfo.simtErrorInfo.size + sizeof(SimtRecordBlockHead));
@@ -253,7 +253,7 @@ public:
         memInfoSimdBlock_ = memInfo + sizeof(RecordGlobalHead) +
             CalcMemInfoOffset(
                 globalHead, dumpIdx, simdBlockZeroHead->hostMemoryNum, simdBlockZeroHead->peerMemoryNum, threadOffset);
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
         memInfoSimtBlock_ = memInfoSimdBlock_ + threadOffset;
 #endif
         auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
@@ -356,7 +356,7 @@ AICORE_FUNC_HEAD void Recorder::DumpRecord(Record const &record)
         return;
     }
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     if (recordType == RecordType::SIMT_CALL) {
         __gm__ RecordBlockHead *simdBlockHead = reinterpret_cast<__gm__ RecordBlockHead*>(memInfoSimdBlock_);
         auto idx = simdBlockHead->blockInfo.simtCallCount % SIMT_CALL_PC_ARR_SIZE;
@@ -365,7 +365,7 @@ AICORE_FUNC_HEAD void Recorder::DumpRecord(Record const &record)
     }
 #endif
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
     DumpSimtRecord<recordType>(record);
 #else
     DumpSimdRecord<recordType>(record);
@@ -408,7 +408,7 @@ AICORE_FUNC_HEAD void Recorder::DumpSimdRecord(Record const &record)
     // 构造函数在第二条 Cache Line 写入块标识；SIMT_CALL 会更新同一条线上的调用计数。
     // 仅在本次记录确实写该线时刷回第二条线，其余记录只刷写到的字段，避免每条记录多一次 dcci。
     bool flushSecondLine = firstRecord;
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
     if (recordType == RecordType::SIMT_CALL) {
         // DumpRecord updates the call count even when the record buffer is full.
         flushSecondLine = true;
@@ -551,7 +551,7 @@ AICORE_FUNC_HEAD void Recorder::UpdateSyncThreadCount(Record const &record)
         return;
     }
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
     auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
     auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);
@@ -573,7 +573,7 @@ AICORE_FUNC_HEAD void Recorder::CopyShadowMemoryToMemInfo(Record const &record)
     (void)record;
     if (memInfo_ == nullptr) { return; }
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
     auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
     auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
     auto syncState = GetSimtBlockSyncState(globalHead, memInfoSimdBlock_);

@@ -1895,9 +1895,12 @@ static void ParseRecordDcPreload(const KernelRecord &record, std::vector<SanEven
     memInfo.repeatStride = 1U;
     memInfo.alignSize = 1U;
 
-    memInfo.addr = dcPreloadRecord.addr + dcPreloadRecord.offset;
-    AlignChecker::Instance().CheckAlign(event, record.recordType);
-    events.emplace_back(event);
+    const uint64_t baseAddr = dcPreloadRecord.addr + dcPreloadRecord.offset;
+    for (uint8_t i = 0U; i < dcPreloadRecord.cacheLineNum; ++i) {
+        memInfo.addr = baseAddr + static_cast<uint64_t>(i) * CACHE_LINE_SIZE;
+        AlignChecker::Instance().CheckAlign(event, record.recordType);
+        events.emplace_back(event);
+    }
 }
 
 static void ParseRecordLoad3DFMap(const Load3DRecord &load3DRecord, std::vector<SanEvent> &events, SanEvent &event,

@@ -42,6 +42,8 @@ AICORE_FUNC_HEAD uint64_t GetBlockIdx()
         return get_block_idx();
     }
 #endif // SIMT_MODE
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201) && defined(__DAV_VEC__) && defined(SIMT_MODE)
+    return __cce_simt_get_BLOCKID();
 #else // NOT C220 C310
     return get_block_idx();
 #endif // __DAV
@@ -96,7 +98,9 @@ AICORE_FUNC_HEAD uint64_t GetIntFromConf(uint64_t config)
 AICORE_FUNC_HEAD uint16_t GetThreadIdX()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     return __cce_simt_get_TID_X();
 #endif // AICORE
 #endif // SIMT_MODE
@@ -106,7 +110,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdX()
 AICORE_FUNC_HEAD uint16_t GetThreadIdY()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     return __cce_simt_get_TID_Y();
 #endif // AICORE
 #endif // SIMT_MODE
@@ -116,7 +122,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdY()
 AICORE_FUNC_HEAD uint16_t GetThreadIdZ()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     return __cce_simt_get_TID_Z();
 #endif // AICORE
 #endif // SIMT_MODE
@@ -127,7 +135,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdZ()
 AICORE_FUNC_HEAD uint16_t GetThreadId()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     int32_t blockDimX = __cce_simt_get_BLOCK_DIM_X();
     int32_t blockDimY = __cce_simt_get_BLOCK_DIM_Y();
     int32_t threadIdX = GetThreadIdX();
@@ -143,7 +153,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadId()
 AICORE_FUNC_HEAD void DecomposeThreadId(uint16_t threadId, uint16_t &x, uint16_t &y, uint16_t &z)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     int32_t blockDimX = __cce_simt_get_BLOCK_DIM_X();
     int32_t blockDimY = __cce_simt_get_BLOCK_DIM_Y();
     int32_t blockDimZ = __cce_simt_get_BLOCK_DIM_Z();
@@ -162,7 +174,9 @@ AICORE_FUNC_HEAD void DecomposeThreadId(uint16_t threadId, uint16_t &x, uint16_t
 AICORE_FUNC_HEAD void GetThreadDim(uint16_t &x, uint16_t &y, uint16_t &z)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && \
+    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
+    defined(__DAV_VEC__)
     x = __cce_simt_get_BLOCK_DIM_X();
     y = __cce_simt_get_BLOCK_DIM_Y();
     z = __cce_simt_get_BLOCK_DIM_Z();
@@ -179,7 +193,7 @@ AICORE_FUNC_HEAD void GetThreadDim(uint16_t &x, uint16_t &y, uint16_t &z)
 AICORE_FUNC_HEAD uint64_t AtomicCAS(__gm__ uint64_t *gmAddr, uint64_t compare, uint64_t val)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__) && defined(SIMT_MODE)
     return atomicCAS(gmAddr, compare, val);
 #endif // AICORE
 #endif // SIMT_MODE
@@ -189,7 +203,7 @@ AICORE_FUNC_HEAD uint64_t AtomicCAS(__gm__ uint64_t *gmAddr, uint64_t compare, u
 AICORE_FUNC_HEAD uint64_t AtomicExch(__gm__ uint64_t *gmAddr, uint64_t val)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__) && defined(SIMT_MODE)
     return atomicExch(gmAddr, val);
 #endif // AICORE
 #endif // SIMT_MODE
@@ -199,7 +213,7 @@ AICORE_FUNC_HEAD uint64_t AtomicExch(__gm__ uint64_t *gmAddr, uint64_t val)
 AICORE_FUNC_HEAD uint64_t AtomicAdd(__gm__ uint64_t *gmAddr, uint64_t val)
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__) && defined(SIMT_MODE)
     return atomicAdd(gmAddr, val);
 #endif // AICORE
 #endif // SIMT_MODE
@@ -433,7 +447,7 @@ AICORE_FUNC_HEAD bool IsSimtLastThread(uint64_t oldValue)
     return true;
 #endif
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
     uint16_t threadXDim{}, threadYDim{}, threadZDim{};
     GetThreadDim(threadXDim, threadYDim, threadZDim);
     return oldValue + 1 == threadXDim * threadYDim * threadZDim;

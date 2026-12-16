@@ -1782,6 +1782,7 @@ struct DcPreloadRecord {
     uint64_t addr;
     int64_t offset;
     AddressSpace space;
+    uint8_t cacheLineNum; // A2/A5 为 1；A6 为预取 cacheline 数 count[5:0] + 1（1~64）
 };
 
 struct LoadB2Record {

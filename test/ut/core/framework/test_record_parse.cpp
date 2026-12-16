@@ -1460,30 +1460,35 @@ TEST_F(TestRecordParse, parse_decompress_header_record_and_export_success)
 
 TEST_F(TestRecordParse, parse_dc_preload_record_and_export_success)
 {
-    std::vector<SanEvent> events;
-    KernelRecord record{};
+    auto parseAndCheck = [](uint64_t addr, int64_t offset, uint8_t cacheLineNum, uint16_t blockId) {
+        std::vector<SanEvent> events;
+        SanitizerRecord sanitizerRecord{};
+        sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+        auto &record = sanitizerRecord.payload.kernelRecord;
+        record.recordType = RecordType::DC_PRELOAD;
+        record.payload.dcPreloadRecord.addr = addr;
+        record.payload.dcPreloadRecord.offset = offset;
+        record.payload.dcPreloadRecord.space = AddressSpace::GM;
+        record.payload.dcPreloadRecord.cacheLineNum = cacheLineNum;
+        record.payload.dcPreloadRecord.location.fileNo = 7;
+        record.payload.dcPreloadRecord.location.lineNo = 8;
+        record.payload.dcPreloadRecord.location.blockId = blockId;
 
-    record.recordType = RecordType::DC_PRELOAD;
-    record.payload.dcPreloadRecord.addr = 0x12;
-    record.payload.dcPreloadRecord.offset = 32;
-    record.payload.dcPreloadRecord.space = AddressSpace::GM;
-    record.payload.dcPreloadRecord.location.fileNo = 7;
-    record.payload.dcPreloadRecord.location.lineNo = 8;
+        RecordParse::Parse(sanitizerRecord, events);
+        ASSERT_EQ(events.size(), cacheLineNum);
+        for (uint8_t i = 0U; i < cacheLineNum; ++i) {
+            ASSERT_EQ(events[i].loc.coreId, blockId);
+            ASSERT_EQ(events[i].type, EventType::MEM_EVENT);
+            ASSERT_EQ(events[i].pipe, PipeType::PIPE_S_CAL);
+            MemOpInfo expected = {MemType::GM, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM,
+                InstrName::NONE, 8, addr + offset + static_cast<uint64_t>(i) * CACHE_LINE_SIZE, 1, 0, 1, 1, 1, 1};
+            ASSERT_EQ(events[i].eventInfo.memInfo, expected);
+        }
+    };
 
-    record.payload.dcPreloadRecord.location.blockId = 9;
-
-    SanitizerRecord sanitizerRecord;
-    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
-    sanitizerRecord.payload.kernelRecord = record;
-
-    RecordParse::Parse(sanitizerRecord, events);
-    ASSERT_EQ(events.size(), 1);
-    ASSERT_EQ(events[0].loc.coreId, 9);
-    ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
-    ASSERT_EQ(events[0].pipe, PipeType::PIPE_S_CAL);
-    MemOpInfo memOpInfo = {MemType::GM, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8,
-        0x12 + 32, 1, 0, 1, 1, 1, 1};
-    ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
+    parseAndCheck(0x12, 32, 1U, 9);
+    parseAndCheck(0x40, 0, 3U, 2);
+    parseAndCheck(0x40, 0, 0U, 2);
 }
 
 static BroadcastRecord CreateBroadcastRecord(void)

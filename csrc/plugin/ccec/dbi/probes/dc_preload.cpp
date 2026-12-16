@@ -23,13 +23,21 @@ using namespace Sanitizer;
 SANITIZER_REPORT(dc_preload, __gm__ uint64_t *address, int64_t offset)
 {
     uint64_t addr = reinterpret_cast<uint64_t>(address);
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    RecordDcPreloadEventA6(EXTRA_PARAMS, addr, static_cast<uint64_t>(offset));
+#else
     AddressSpace space = RemapAddress(addr);
     RecordDcPreloadEvent(EXTRA_PARAMS, space, addr, offset);
+#endif
 }
 
 SANITIZER_REPORT(dc_preloadi, __gm__ uint64_t *address, int16_t offset)
 {
     uint64_t addr = reinterpret_cast<uint64_t>(address);
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    RecordDcPreloadEventA6(EXTRA_PARAMS, addr, static_cast<uint64_t>(offset));
+#else
     AddressSpace space = RemapAddress(addr);
     RecordDcPreloadEvent(EXTRA_PARAMS, space, addr, static_cast<int64_t>(offset));
+#endif
 }

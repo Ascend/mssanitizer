@@ -770,6 +770,7 @@ TEST(RecordFormat, format_dc_preload_record_expect_correct_result)
         .addr = 0x5F5F5F,
         .offset = 32,
         .space = AddressSpace::GM,
+        .cacheLineNum = 1,
     };
     std::stringstream ss;
     ss << record;
@@ -778,6 +779,7 @@ TEST(RecordFormat, format_dc_preload_record_expect_correct_result)
     ASSERT_NE(dcPreloadFormat.find("loc--1-34"), std::string::npos);
     ASSERT_NE(dcPreloadFormat.find("offset:32"), std::string::npos);
     ASSERT_NE(dcPreloadFormat.find("space:GM"), std::string::npos);
+    ASSERT_NE(dcPreloadFormat.find("cacheLineNum:1"), std::string::npos);
     ASSERT_NE(dcPreloadFormat.find("111"), std::string::npos);
 }
 

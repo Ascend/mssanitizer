@@ -32,6 +32,7 @@ DcPreloadRecord CreateDcPreloadRecord()
     record.location.lineNo = RandInt(0, 0x1000);
 
     record.offset = 32U;
+    record.cacheLineNum = 1U;
     return record;
 }
 
