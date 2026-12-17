@@ -23,6 +23,18 @@
 #define __NPU_ARCH__ 3101
 #include "plugin/ccec/dbi/probes/cube_instructions.cpp"
 
+TEST(DbiCubeInstructions, a6_mixed_mad_probes_do_not_write_on_3101) {
+    auto mem = CreateMemInfo();
+    for (auto probe : {__sanitizer_report_mad_s8s4_c310, __sanitizer_report_mad_f16s4_c310,
+             __sanitizer_report_mad_f16s8_c310, __sanitizer_report_mad_f16e4m3_c310, __sanitizer_report_mad_bf16s4_c310,
+             __sanitizer_report_mad_bf16s8_c310, __sanitizer_report_mad_bf16e4m3_c310}) {
+        probe(mem.data(), 0x80, 0, nullptr, nullptr, nullptr, 0);
+    }
+    const auto *head = reinterpret_cast<const RecordBlockHead *>(mem.data() + sizeof(RecordGlobalHead));
+    EXPECT_EQ(head->recordCount, 0U);
+    EXPECT_EQ(head->writeOffset, 0U);
+}
+
 TEST(DbiCubeInstructions, mmad_expect_get_correct_records)
 {
     MmadA5Record record{};

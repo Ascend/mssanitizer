@@ -1506,6 +1506,7 @@ std::ostream &operator<<(std::ostream &os, DetailedDataType type)
     static const std::map<DetailedDataType, std::string> DATA_TYPE_STR = {
         {DetailedDataType::Default, "Default"},
         {DetailedDataType::B4, "B4"},
+        {DetailedDataType::S4, "S4"},
         {DetailedDataType::E1M2, "E1M2"},
         {DetailedDataType::E2M1, "E2M1"},
         {DetailedDataType::B8, "B8"},

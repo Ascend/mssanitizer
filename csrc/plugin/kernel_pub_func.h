@@ -91,7 +91,7 @@ template<uint8_t shift, uint8_t width>
 AICORE_FUNC_HEAD uint64_t GetIntFromConf(uint64_t config)
 {
     constexpr uint64_t leftBit = 1;
-    static_assert(shift < 64 && width <= 64);
+    static_assert(shift < 64 && width <= 64, "Invalid bit field range");
     return (config >> shift) & ((leftBit << width) - 1);
 }
 
@@ -135,9 +135,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdZ()
 AICORE_FUNC_HEAD uint16_t GetThreadId()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && \
-    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
-    defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__) && defined(SIMT_MODE)
+    return static_cast<uint16_t>(__cce_simt_get_TID());
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
     int32_t blockDimX = __cce_simt_get_BLOCK_DIM_X();
     int32_t blockDimY = __cce_simt_get_BLOCK_DIM_Y();
     int32_t threadIdX = GetThreadIdX();
@@ -308,6 +308,7 @@ AICORE_FUNC_HEAD uint32_t GetAlignSizeByDataType(DetailedDataType dataType)
 {
     switch (dataType) {
         case DetailedDataType::B4:
+        case DetailedDataType::S4:
         case DetailedDataType::E1M2:
         case DetailedDataType::E2M1:
         case DetailedDataType::HIF4:
@@ -347,6 +348,7 @@ AICORE_FUNC_HEAD uint64_t GetDataBits(DetailedDataType type)
 {
     switch (type) {
         case DetailedDataType::B4:
+        case DetailedDataType::S4:
         case DetailedDataType::E1M2:
         case DetailedDataType::E2M1:
         case DetailedDataType::HIF4:

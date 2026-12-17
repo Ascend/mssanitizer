@@ -195,10 +195,14 @@ std::vector<BindStub> bindStubs{
     {InstrType::LD_DEV_B32, "__sanitizer_report_ld_dev_b32", {1, 2}},
     {InstrType::LD_DEV_B16, "__sanitizer_report_ld_dev_b16", {1, 2}},
     {InstrType::LD_DEV_B8, "__sanitizer_report_ld_dev_b8", {1, 2}},
-    {InstrType::SCALAR_ATOM_U32, "__sanitizer_report_scalar_atom_u32", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
-    {InstrType::SCALAR_ATOM_S32, "__sanitizer_report_scalar_atom_s32", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
-    {InstrType::SCALAR_ATOM_U64, "__sanitizer_report_scalar_atom_u64", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
-    {InstrType::SCALAR_ATOM_S64, "__sanitizer_report_scalar_atom_s64", {1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_U32, "__sanitizer_report_scalar_atom_u32", {1},
+        InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_S32, "__sanitizer_report_scalar_atom_s32", {1},
+        InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_U64, "__sanitizer_report_scalar_atom_u64", {1},
+        InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::SCALAR_ATOM_S64, "__sanitizer_report_scalar_atom_s64", {1},
+        InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
     {InstrType::SCALAR_ATOM_U32_A6, "__sanitizer_report_scalar_atom_u32", {1}, InstrForArch::ARCH_920R1},
     {InstrType::SCALAR_ATOM_S32_A6, "__sanitizer_report_scalar_atom_s32", {1}, InstrForArch::ARCH_920R1},
     {InstrType::SCALAR_ATOM_U64_A6, "__sanitizer_report_scalar_atom_u64", {1}, InstrForArch::ARCH_920R1},
@@ -216,7 +220,8 @@ std::vector<BindStub> bindStubs{
 
     /// dc_preload.cpp start
     {InstrType::DC_PRELOAD, "__sanitizer_report_dc_preload", {0, 1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
-    {InstrType::DC_PRELOADI, "__sanitizer_report_dc_preloadi", {0, 1}, InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
+    {InstrType::DC_PRELOADI, "__sanitizer_report_dc_preloadi", {0, 1},
+        InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
     {InstrType::DC_PRELOAD_A6, "__sanitizer_report_dc_preload", {0, 1}, InstrForArch::ARCH_920R1},
     {InstrType::DC_PRELOADI_A6, "__sanitizer_report_dc_preloadi", {0, 1}, InstrForArch::ARCH_920R1},
     /// dc_preload.cpp end
@@ -328,6 +333,13 @@ std::vector<BindStub> bindStubs{
     /// cube_mte_registers.cpp end
 
     /// cube_instructions.cpp start
+    {InstrType::MAD_S8S4_C310, "__sanitizer_report_mad_s8s4_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_F16S4_C310, "__sanitizer_report_mad_f16s4_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_F16S8_C310, "__sanitizer_report_mad_f16s8_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_F16E4M3_C310, "__sanitizer_report_mad_f16e4m3_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_BF16S4_C310, "__sanitizer_report_mad_bf16s4_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_BF16S8_C310, "__sanitizer_report_mad_bf16s8_c310", {0, 1, 2, 3}},
+    {InstrType::MAD_BF16E4M3_C310, "__sanitizer_report_mad_bf16e4m3_c310", {0, 1, 2, 3}},
     {InstrType::MAD_S8, "__sanitizer_report_mad_s8", {0, 1, 2, 3}},
     {InstrType::MAD_F16_F32, "__sanitizer_report_mad_f16_f32", {0, 1, 2, 3}},
     {InstrType::MAD_BF16_F32, "__sanitizer_report_mad_bf16_f32", {0, 1, 2, 3}},

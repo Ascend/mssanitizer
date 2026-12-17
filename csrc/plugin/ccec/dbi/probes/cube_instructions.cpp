@@ -75,6 +75,48 @@ SANITIZER_REPORT(mad_e5m2_e5m2, __cc__ void *c, __ca__ void *a, __cb__ void *b, 
 #endif
 }
 
+SANITIZER_REPORT(mad_s8s4_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::S8, DetailedDataType::S4>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_f16s4_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::F16, DetailedDataType::S4>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_f16s8_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::F16, DetailedDataType::S8>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_f16e4m3_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::F16, DetailedDataType::E4M3>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_bf16s4_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::BF16, DetailedDataType::S4>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_bf16s8_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::BF16, DetailedDataType::S8>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
+SANITIZER_REPORT(mad_bf16e4m3_c310, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config) {
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201
+    RecordMmadA5<DetailedDataType::BF16, DetailedDataType::E4M3>(EXTRA_PARAMS, c, a, b, config);
+#endif
+}
+
 SANITIZER_REPORT(mad_mx_e1m2_e1m2, __cc__ void *c, __ca__ void *a, __cb__ void *b, uint64_t config)
 {
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
