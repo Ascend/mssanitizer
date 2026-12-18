@@ -6,7 +6,7 @@
 
 **API Overview**
 
-The msSanitizer tool contains two types of APIs: sanitizer APIs and msTX APIs. The sanitizer APIs are used to check the CANN software stack and correspond to the ACL APIs. These APIs additionally report the code file and line number of the API called to the tool. The header file of the sanitizer APIs needs to be imported and the dynamic library needs to be linked. For details, see "Checking the Memory of the CANN Software Stack" > "Importing the API Header File and Linking the Dynamic Library" in [MindStudio Sanitizer Best Practices](../best_practices/mssanitizer_basic_cases.md). The msTX APIs are used to report custom memory pool information for more accurate check. For details, see [msTX Functions](#mstx-functions).
+The msSanitizer tool contains two types of APIs: sanitizer APIs and msTX APIs. The sanitizer APIs are used to check the CANN software stack and correspond to the ACL APIs. These APIs additionally report the code file and line number of the API called to the tool. The header file of the sanitizer APIs needs to be imported and the dynamic library needs to be linked. For details, see "Checking the Memory of the CANN Software Stack" in [MindStudio Sanitizer Best Practices](../best_practices/mssanitizer_basic_cases.md). The msTX APIs are used to report custom memory pool information for more accurate check. For details, see [msTX Functions](#mstx-functions).
 
 **Table 1** msSanitizer APIs
 
@@ -46,7 +46,7 @@ Calls `aclrtMalloc` to allocate `size` bytes linear memory on the device, return
 
 > [!NOTE]
 > 
-> For details about `aclrtMalloc`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMalloc`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-01_device_memory_malloc_and_free.md#aclrtMalloc).
 
 **Prototype**
 
@@ -56,7 +56,7 @@ aclError sanitizerRtMalloc(void **devPtr, size_t size, aclrtMemMallocPolicy poli
 
 **Parameters**
 
-**Table 2** Parameter description
+**Table 2** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -68,7 +68,7 @@ aclError sanitizerRtMalloc(void **devPtr, size_t size, aclrtMemMallocPolicy poli
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -87,7 +87,7 @@ Calls `aclrtMallocCached` to allocate `size` bytes linear memory on the device, 
 
 > [!NOTE]
 > 
-> For details about `aclrtMallocCached`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMallocCached`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-01_device_memory_malloc_and_free.md#aclrtMallocCached).
 
 **Prototype**
 
@@ -97,7 +97,7 @@ aclError sanitizerRtMallocCached(void **devPtr, size_t size, aclrtMemMallocPolic
 
 **Parameters**
 
-**Table 3** Parameter description
+**Table 3** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -109,7 +109,7 @@ aclError sanitizerRtMallocCached(void **devPtr, size_t size, aclrtMemMallocPolic
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -128,7 +128,7 @@ Calls `aclrtFree` to release the memory on the device and reports the memory rel
 
 > [!NOTE]
 > 
-> For details about `aclrtFree`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtFree`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-01_device_memory_malloc_and_free.md#aclrtFree).
 
 **Prototype**
 
@@ -138,7 +138,7 @@ aclError sanitizerRtFree(void *devPtr, char const *filename, int lineno);
 
 **Parameters**
 
-**Table 4** Parameter description
+**Table 4** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -148,7 +148,7 @@ aclError sanitizerRtFree(void *devPtr, char const *filename, int lineno);
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -167,7 +167,7 @@ Calls `aclrtMemset` to initialize the memory, sets the content in the memory to 
 
 > [!NOTE]
 > 
-> For details about `aclrtMemset`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemset`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemset).
 
 **Prototype**
 
@@ -177,7 +177,7 @@ aclError sanitizerRtMemset(void *devPtr, size_t maxCount, int32_t value, size_t 
 
 **Parameters**
 
-**Table 5** Parameter description
+**Table 5** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -190,7 +190,7 @@ aclError sanitizerRtMemset(void *devPtr, size_t maxCount, int32_t value, size_t 
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -209,7 +209,7 @@ Calls `aclrtMemsetAsync` to initialize the memory, sets the content in the memor
 
 > [!NOTE]
 > 
-> For details about `aclrtMemsetAsync`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemsetAsync`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemsetAsync).
 
 **Prototype**
 
@@ -219,7 +219,7 @@ aclError sanitizerRtMemsetAsync(void *devPtr, size_t maxCount, int32_t value, si
 
 **Parameters**
 
-**Table 6** Parameter description
+**Table 6** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -233,7 +233,7 @@ aclError sanitizerRtMemsetAsync(void *devPtr, size_t maxCount, int32_t value, si
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -252,7 +252,7 @@ Calls `aclrtMemcpy` to copy the memory and reports the memory copy information t
 
 > [!NOTE]
 > 
-> For details about `aclrtMemcpy`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemcpy`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemcpy).
 
 **Prototype**
 
@@ -262,7 +262,7 @@ aclError sanitizerRtMemcpy(void *dst, size_t destMax, const void *src, size_t co
 
 **Parameters**
 
-**Table 7** Parameter description
+**Table 7** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -276,7 +276,7 @@ aclError sanitizerRtMemcpy(void *dst, size_t destMax, const void *src, size_t co
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -295,7 +295,7 @@ Calls `aclrtMemcpyAsync` to copy the memory and reports the memory copy informat
 
 > [!NOTE]
 > 
-> For details about `aclrtMemcpyAsync`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemcpyAsync`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemcpyAsync).
 
 **Prototype**
 
@@ -305,7 +305,7 @@ aclError sanitizerRtMemcpyAsync(void *dst, size_t destMax, const void *src, size
 
 **Parameters**
 
-**Table 8** Parameter description
+**Table 8** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -320,7 +320,7 @@ aclError sanitizerRtMemcpyAsync(void *dst, size_t destMax, const void *src, size
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -339,7 +339,7 @@ Calls `aclrtMemcpy2d` to copy the matrix data memory and reports the memory copy
 
 > [!NOTE]
 > 
-> For details about `aclrtMemcpy2d`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemcpy2d`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemcpy2d).
 
 **Prototype**
 
@@ -349,7 +349,7 @@ aclError sanitizerRtMemcpy2d(void *dst, size_t dpitch, const void *src, size_t s
 
 **Parameters**
 
-**Table 9** Parameter description
+**Table 9** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -365,7 +365,7 @@ aclError sanitizerRtMemcpy2d(void *dst, size_t dpitch, const void *src, size_t s
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
@@ -384,7 +384,7 @@ Calls `aclrtMemcpy2dAsync` to copy the matrix data memory and reports the memory
 
 > [!NOTE]
 > 
-> For details about `aclrtMemcpy2dAsync`, see "Memory Management" in the [Application Development APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/API/runtimeapi/aclcppdevg_03_0094.html).
+> For details about `aclrtMemcpy2dAsync`, see "Memory Management" in the [Application Development APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/11-03_memory_copy_and_set.md#aclrtMemcpy2dAsync).
 
 **Prototype**
 
@@ -394,7 +394,7 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 
 **Parameters**
 
-**Table 10** Parameter description
+**Table 10** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -411,13 +411,12 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 
 **Returns**
 
-Returns 0 on success and other values on failure. For details, see [aclError](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/910beta1/API/runtimeapi/aclcppdevg_03_1345.html).
+Returns 0 on success and other values on failure. For details, see [aclError](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/25-01_aclError.md).
 
 **Example**
 
 For details, see step 4 in "Checking the Memory of the CANN Software Stack" > "Troubleshooting Procedure" in [MindStudio Sanitizer Best Practices](../best_practices/mssanitizer_basic_cases.md).
 
-<br>
 <br>
 
 ### `sanitizerReportMalloc`
@@ -440,7 +439,7 @@ void sanitizerReportMalloc(void *ptr, uint64_t size);
 
 **Parameters**
 
-**Table 11** Parameter description
+**Table 11** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -477,7 +476,7 @@ void sanitizerReportFree(void *ptr);
 
 **Parameters**
 
-**Table 12** Parameter description
+**Table 12** Parameters
 
 |Parameter|Input/Output|Description|
 |--|--|--|
@@ -495,15 +494,15 @@ None
 
 ### msTX API Overview
 
-The msTX APIs are a set of extension APIs provided by MindStudio to allow you to insert specific tags in your application so that the memory issues of operators can be more accurately identified. For example, for level-2 pointer operators, the address space obtained without the msTX API call may be inaccurate. The accurate address space can be transferred to the exception check tool through the `mstxMemRegionsRegister` and `mstxMemRegionsUnregister` APIs in [MindStudio Tools Extension Library APIs](https://gitcode.com/Ascend/mstx/blob/26.2.0/docs/en/api_reference/README.md) to implement more accurate memory check.
+The msTX APIs are a set of extension APIs provided by MindStudio to allow you to insert specific tags in your application so that the memory issues of operators can be more accurately identified. For example, for level-2 pointer operators, the address space obtained without the msTX API call may be inaccurate. The accurate address space can be transferred to the exception check tool through the `mstxMemRegionsRegister` and `mstxMemRegionsUnregister` APIs in [MindStudio Tools Extension Library APIs](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/en/api_reference/README.md) to implement more accurate memory check.
 
 > [!NOTE]
 > 
-> The msTX APIs are not supported in the kernel launch symbol scenario described in "Exception Check Function Introduction" > "Function Description" > "Application Scenarios" > "Kernel Launch Operator Development" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
+> The msTX APIs are not supported in the kernel launch symbol scenario described in "Application Scenarios" > "Kernel Launch" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
 
 ### msTX APIs
 
-[Table 13](#table111) describes the msTX APIs called by msSanitizer. For details, see [MindStudio Tools Extension Library APIs](https://gitcode.com/Ascend/mstx/blob/26.2.0/docs/en/api_reference/README.md).
+[Table 13](#table111) describes the msTX APIs called by msSanitizer. For details, see [MindStudio Tools Extension Library APIs](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/en/api_reference/README.md).
 
 **Table 13** msTX APIs called by msSanitizer<a name="table111"></a>
 
@@ -525,7 +524,7 @@ The msTX APIs are a set of extension APIs provided by MindStudio to allow you to
     >
     > This sample project is configured for Atlas A2 products by default. If you use products of another series, modify the following two default configurations:
     >
-    > 1. In the `CMakeLists.txt` file in the root directory, `ASCEND_COMPUTE_UNIT` defaults to `ascend910b`. Change it based on the actual chip model. Query the Chip Name by running the `npu-smi info` command. For example, for Atlas 950PR&950DT products, change it to `ascend950`.
+    > 1. In the `CMakeLists.txt` file in the root directory, `ASCEND_COMPUTE_UNIT` defaults to `ascend910b`. Change it based on the actual chip model. Query the Chip Name by running the `npu-smi info` command. For example, for Ascend 950PR&950DT products, change it to `ascend950`.
     > 2. In `add_custom_template.cpp` in the `op_host` directory, change the value of `.AddConfig("ascend910b")` in the same way.
 
 - Add the library file `libms_tools_ext.so` to the `${git_clone_path}/cann-learning-hub/tutorials/ascendc_operator_development/03_intermediate_vector_operator_development/src/custom_op_04/test/CMakeLists.txt` file. The address is `${INSTALL_DIR}/lib64/libms_tools_ext.so`.
@@ -577,7 +576,7 @@ The msTX APIs are a set of extension APIs provided by MindStudio to allow you to
     regionsDesc.regionCount = 1;
     regionsDesc.regionDescArray = rangesDesc;
     regionsDesc.regionHandleArrayOut = regionHandles;
-    mstxMemRegionsRegister(globalDomain, regionsDesc);              // Secondary allocation registration
+    mstxMemRegionsRegister(globalDomain, &regionsDesc);              // Secondary allocation registration
     Do(blockDim, nullptr, stream, gm);                            // Operator kernel function
     mstxMemRegionRef_t regionRef[1] = {};
     regionRef[0].refType = MSTX_MEM_REGION_REF_TYPE_HANDLE;

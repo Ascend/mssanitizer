@@ -20,13 +20,13 @@
 
 4. Use msSanitizer to start the executable file of a single-operator (`add` is used as an example).
 
-    - Run the following command to perform memory check. For details about the options, see "Tool Overview" > "Command Summary" > "Common Options" and "Tool Overview" > "Command Summary" > "Memory Check Options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about memory check, see [Memory Check Example](#12-memory-check-example).
+    - Run the following command to perform memory check. For details about the options, see "Commands and Options" > "Options" > "Common options" and "Commands and Options" > "Options" > "Memory check options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about memory check, see [Memory Check Example](#12-memory-check-example).
 
     ```shell
     mssanitizer --tool=memcheck --log-level=error ./add   # Specify --tool=memcheck for memory check
     ```
 
-    - Run the following command for race check. For details about the options, see "Tool Overview" > "Command Summary" > "Common Options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about race check, see [Race Check Example](#13-race-check-example).
+    - Run the following command for race check. For details about the options, see "Commands and Options" > "Options" > "Common options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about race check, see [Race Check Example](#13-race-check-example).
 
     ```shell
     mssanitizer --tool=racecheck --log-level=error ./add   # Specify --tool=racecheck for race check
@@ -56,7 +56,7 @@ Click [custom_op_04 Sample Code](https://gitcode.com/cann/cann-learning-hub/tree
 >
 > This sample project is configured for Atlas A2 products by default. To use products of another series, modify the following two default configurations:
 >
-> 1. `ASCEND_COMPUTE_UNIT` in the `CMakeLists.txt` file in the root directory defaults to `ascend910b`. Change it according to the actual chip model (query the Chip Name by running `npu-smi info`). For example, for Atlas 950PR/950DT products, change it to `ascend950`.
+> 1. `ASCEND_COMPUTE_UNIT` in the `CMakeLists.txt` file in the root directory defaults to `ascend910b`. Change it according to the actual chip model (query the Chip Name by running `npu-smi info`). For example, for Ascend 950PR&950DT products, change it to `ascend950`.
 > 2. The value of `.AddConfig("ascend910b")` in `add_custom_template.cpp` in the `op_host` directory must be modified in the same way.
 >
 > When downloading the code sample, run the following command to specify the branch version:
@@ -67,7 +67,7 @@ Click [custom_op_04 Sample Code](https://gitcode.com/cann/cann-learning-hub/tree
 
 ### 2.2 Procedure
 
-1. Compile and deploy the operator by referring to "Operator Compilation and Deployment" in the [msOpGen User Guide](https://gitcode.com/Ascend/msopgen/blob/master/docs/en/user_guide/msopgen_user_guide.md).
+1. Compile and deploy the operator by referring to "Building and Deploying an Operator" in the [MindStudio Ops Generator User Guide](https://gitcode.com/Ascend/msopgen/blob/26.3.0/docs/en/user_guide/msopgen_user_guide.md).
 
     > [!NOTE]
     >
@@ -139,7 +139,7 @@ Click [custom_op_04 Sample Code](https://gitcode.com/cann/cann-learning-hub/tree
     - `-g`
     - `--cce-enable-sanitizer` or `--sanitizer`
 
-    Edit the `CMakeLists.txt` file in the sample project directory and refer to the complete sample of kernel function development and running verification. Select the `npu-arch` parameter corresponding to the deployed NPU hardware architecture. This parameter is specified by the `CMAKE_ASC_ARCHITECTURES` variable. For example, for Atlas 950PR/950DT products, change the variable to `dav-3510`. The value `dav-2201` in this sample applies to Ascend A2/A3 products.
+    Edit the `CMakeLists.txt` file in the sample project directory and refer to the complete sample of kernel function development and running verification. Select the `npu-arch` parameter corresponding to the deployed NPU hardware architecture. This parameter is specified by the `CMAKE_ASC_ARCHITECTURES` variable. For example, for Ascend 950PR&950DT products, change the variable to `dav-3510`. The value `dav-2201` in this sample applies to Atlas A2/A3 products.
 
     ```cmake
     target_compile_options(ascendc_kernels PRIVATE
@@ -169,7 +169,7 @@ Click [custom_op_04 Sample Code](https://gitcode.com/cann/cann-learning-hub/tree
 
     After the compilation is complete, `libascendc_kernels.so` and `libascendc_ops.so` are generated in the build directory.
 
-4. Start the msSanitizer tool to start the Python program for exception check. For details about how to enable the exception check function, see "Tool Overview" > "Principles for Enabling the Exception Check Function" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
+4. Start the msSanitizer tool to start the Python program for exception check. For details about how to enable the exception check function, see "Rules for Combining Check Functions" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
 5. Analyze abnormal behavior by referring to "Memory Check" > "Interpreting a Memory Exception Report", "Race Check" > "Interpreting a Race Exception Report", and "Uninitialization Check" > "Interpreting an Uninitialized Memory Exception Report" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
 
 ## 4. Checking the Triton Operator
@@ -252,7 +252,7 @@ Click [custom_op_04 Sample Code](https://gitcode.com/cann/cann-learning-hub/tree
               tmp1 = tl.load(in_ptr1 + (x0), None)
     ```
 
-4. Use the msSanitizer tool to start the Triton operator. For details about the options, see "Tool Overview" > "Command Summary" > "Common Options" and "Tool Overview" > "Command Summary" > "Memory Check Options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about memory check, see "Memory Check" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
+4. Use the msSanitizer tool to start the Triton operator. For details about the options, see "Commands and Options" > "Options" > "Common options" and "Commands and Options" > "Options" > "Memory check options" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md). For details about memory check, see "Memory Check" in the [MindStudio Sanitizer User Guide](../user_guide/mssanitizer_user_guide.md).
 
     ```shell
       mssanitizer --tool=memcheck --log-level=error -- python sample.py # Specify --log-level=error to output only ERROR-level messages, preventing WARNING messages from flooding the screen
@@ -294,8 +294,8 @@ flowchart TB
 
 To identify a memory leak, perform the following steps:
 
-1. Enable leak check for device APIs to determine whether memory leak occurs on the host. If no, the leak occurs on the device. If yes, go to the next step to check whether AscendCL API call leak occurs.
-2. Enable leak check for AscendCL APIs to determine whether leak occurs when user code calls AscendCL APIs. If no, the problem is not caused by AscendCL API calls. If yes, go to the next step to identify the specific code line.
+1. Enable leak check for device APIs to determine whether a memory leak occurs on the host. If no, the leak occurs on the device. If yes, go to the next step to check whether an AscendCL API call leak occurs.
+2. Enable leak check for AscendCL APIs to determine whether a leak occurs when user code calls AscendCL APIs. If no, the problem is not caused by AscendCL API calls. If yes, go to the next step to identify the specific code line.
 3. Use the new APIs provided by the msSanitizer tool to recompile the header file, and then use the tool to start the check program to identify the file name and code line number corresponding to the allocation function whose allocations are not destroyed. For details about the new APIs, see [MindStudio Sanitizer API Reference](../api_reference/mssanitizer_api_reference.md).
 
 ### 5.2 Troubleshooting Procedure
@@ -315,7 +315,7 @@ To identify a memory leak, perform the following steps:
 
         The following command output indicates that one memory allocation on the host is not destroyed, resulting in a 32800-byte memory leak.
 
-        ```text
+        ```output
         ====== ERROR: LeakCheck: detected memory leaks
 
         ======    Direct leak of 32800 byte(s)
@@ -336,7 +336,7 @@ To identify a memory leak, perform the following steps:
 
         The following information indicates that one memory allocation is not destroyed when the AscendCL API is called, resulting in a 32768-byte memory leak.
 
-          ```text
+          ```output
           ====== ERROR: LeakCheck: detected memory leaks
 
           ======    Direct leak of 32768 byte(s)

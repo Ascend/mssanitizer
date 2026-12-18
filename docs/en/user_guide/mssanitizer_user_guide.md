@@ -78,7 +78,7 @@ mssanitizer --tool=memcheck ./add_npu
 
 > [!NOTE]
 >
-> When the custom operators are launched through `<<<>>>` and integrated by torch, the GM is managed in memory pool mode by default, which may cause inaccurate out-of-bounds check results. Therefore, you need to set the following environment variable to disable the memory pool before the check to obtain more accurate check results:
+> When the custom operators are launched through `<<<>>>` and integrated by PyTorch, the GM is managed in memory pool mode by default, which may cause inaccurate out-of-bounds check results. Therefore, you need to set the following environment variable to disable the memory pool before the check to obtain more accurate check results:
 >
 > ```shell
 > export PYTORCH_NO_NPU_MEMORY_CACHING=1
@@ -102,7 +102,7 @@ mssanitizer --tool=memcheck ./add_npu
 
 1. In PyTorch graph mode (TorchAir), the check can be performed only when no compilation option is added to msSanitizer. For details, see [5. (Optional) Configuring Operator Compilation Options](#5-optional-configuring-operator-compilation-options).
 2. In PyTorch graph mode (TorchAir), the Ascend IR graph execution mode and aclgraph graph execution mode are supported. For details, see "PyTorch Graph Mode (TorchAir)" > "Reduce-Overhead Mode" > "Configuring the Reduce-Overhead Mode" in the [TorchNPU](https://www.hiascend.com/document/detail/en/Pytorch/720/modthirdparty/torchairuseguide/torchair_00015.html).
-3. For details about the PyTorch framework calling scenario, see "PyTorch Framework Feature Guide" > "Custom Operator Adaptation Development" > "OpPlugin-based Operator Adaptation Development" in [TorchNPU](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/Frameworkfeatures/docs/en/framework_feature_guide_pytorch/adaptation_overview_opplugin.md). For details, see "Checking Operators Called by PyTorch APIs" in [Basic Cases](../best_practices/mssanitizer_basic_cases.md).
+3. For details about the PyTorch framework calling scenario, see "PyTorch Framework Feature Guide" > "Custom Operator Adaptation Development" > "OpPlugin-based Operator Adaptation Development" in [TorchNPU](https://www.hiascend.com/en-sg/document/detail/en/Pytorch/latest/devguide/Customopadapt/docs/en/developer_notes/custom_operator_adaptation/opplugin_operator_adaptation/adaptation_preparation_opplugin.md). For details, see "Checking Operators Called by PyTorch APIs" in [Basic Cases](../best_practices/mssanitizer_basic_cases.md).
 
 ### 4.4 Triton Operator Calling Scenario
 
@@ -125,7 +125,7 @@ To ensure check accuracy and avoid cache interference, set the following environ
 >
 > In a Triton scenario, PyTorch is used to create tensors. In the PyTorch framework, the GM is managed in memory pool mode by default, which interferes with memory check. Therefore, the memory cache must be disabled to ensure the validity of the check.
 
-For details, see section "Detecting Triton Operators" in [Basic Cases](../best_practices/mssanitizer_basic_cases.md).
+For details, see "Checking the Triton Operator" in [Basic Cases](../best_practices/mssanitizer_basic_cases.md).
 
 ## 5. (Optional) Configuring Operator Compilation Options
 
@@ -182,8 +182,8 @@ The following table lists memory exception types supported by memory check, incl
 | [Allocated Memory Unused](#6136-allocated-memory-unused)| This exception occurs when memory is not used after being allocated.| Kernel, Host| GM |
 | [Ascend 950PR and 950DT SIMT unit exception](#6137-ascend-950pr-and-950dt-simt-unit-exception)| Displays the thread where the exception occurs in the SIMT architecture.| Kernel | GM|
 | [Inter-Thread Corruption](#6138-inter-thread-corruption)| This exception occurs when threads in the AI Core access overlapped memory.| Kernel | GM |
-| [Register Alarm](#6139-register-alarm)| If the register value is not restored to the default value, an alarm is generated, indicating that there is residual register value.| Kernel | GM |
-| [GM Memory Safe Area Out-of-Bounds Write](#61310-gm-memory-safe-area-out-of-bounds-write)| When the aicpu tiling downshift function is used, the out-of-bounds write behavior of the tiling function may occur.| Host | GM |
+| [Register Alarm](#6139-register-alarm)| If the register value is not reset to the default value, an alarm is generated, indicating that a residual register value exists.| Kernel | GM |
+| [GM Memory Safe Area Out-of-Bounds Write](#61310-gm-memory-safe-area-out-of-bounds-write)| When the AICPU tiling downshift function is used, the out-of-bounds write behavior of the tiling function may occur.| Host | GM |
 
 #### 6.1.2 Enabling Memory Check
 
@@ -199,7 +199,7 @@ When msSanitizer is running, the memory check function (`memcheck`) is enabled b
 >
 > - After the user program is complete, an exception report is displayed on the GUI.
 > - When you use a framework such as PyTorch to access an operator, the framework may use a memory pool to manage the GM. However, the memory pool usually allocates a large amount of the GM at a time and reuses the memory during running. In this case, if you check the operator and record all memory allocation and release information about the GM, the check may be inaccurate due to the memory management mode of the memory pool. Therefore, the check tool provides APIs for manually reporting the GM allocation information so that you can manually report the GM range used by an operator when the operator is called. For details about the APIs, see the `sanitizerReportMalloc` and `sanitizerReportFree` APIs in [MindStudio Sanitizer External API Reference](../api_reference/mssanitizer_api_reference.md).
-> - msSanitizer also supports the invalid read and write check for the `AllReduce`, `AllGather`, `ReduceScatter`, and `AlltoAll` APIs of Atlas A2 products and the `AllGather`, `ReduceScatter`, and `AlltoAllV` APIs of Atlas A3 products. For details, see "Advanced APIs" > "HCCL" > "HCCL Kernel APIs" in [Ascend C Operator Development APIs](https://www.hiascend.com/document/redirect/CannCommercialAscendCApi).
+> - msSanitizer also supports the invalid read and write check for the `AllReduce`, `AllGather`, `ReduceScatter`, and `AlltoAll` APIs of Atlas A2 products and the `AllGather`, `ReduceScatter`, and `AlltoAllV` APIs of Atlas A3 products. For details, see "Advanced APIs" > "HCCL" > "HCCL Kernel APIs" in [Ascend C Operator Development APIs](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/en/api/SIMD-API/adv_api/HCCL_communication/HCCL_Kernel/HCCL_usage.md).
 > - msSanitizer can also check invalid read and write operations of MC2 operators.
 > - Currently, Ascend 950PR and 950DT products support GM/UB/L1/L0A/L0B/L0C in memory check. Other types are not supported.
 > - Currently, memory check in the UB address space uses the physical upper limit as the available space by default.
@@ -321,7 +321,7 @@ This exception occurs when memory that is allocated during operator running has 
 
 ##### 6.1.3.7 Ascend 950PR and 950DT SIMT Unit Exception
 
-In the SIMT architecture, the location of the thread where the exception occurs is also provided. The thread ID starts from 0. For example, the following exception occurs at the thread whose ID X=1, ID Y=0, and ID Z=0. When the SIMT unit of the Ascend 950PR and 950DT products is abnormal, the error information is displayed as follows:
+In the SIMT architecture, the location of the thread where the exception occurs is also provided. The thread ID starts from 0. For example, the following exception occurs at the thread whose ID X=1, ID Y=0, and ID Z=0. When the SIMT unit of the Ascend 950PR&950DT products is abnormal, the error information is displayed as follows:
 
 ```text
 ====== ERROR: illegal read of size 4
@@ -367,7 +367,7 @@ When you enable `--trace-non-default-spr-reg=vector` on the CLI, the tool traces
 
 ##### 6.1.3.10 GM Memory Safe Area Out-of-Bounds Write
 
-When you develop a custom operator that uses the aicpu tiling downshift function, out-of-bounds write behavior may occur in the tiling function. When the check tool launches the operator, it determines whether an out-of-bounds write occurs by checking the buffer content, and reports an alarm if an out-of-bounds exception occurs. Currently, the alarm displays the memory address and the out-of-bounds length.
+When you develop a custom operator that uses the AICPU tiling downshift function, out-of-bounds write behavior may occur in the tiling function. When the check tool launches the operator, it determines whether an out-of-bounds write occurs by checking the buffer content, and reports an error (`ERROR`) if an out-of-bounds exception occurs. Currently, the error message displays the memory address and the out-of-bounds length.
 
 ```text
 ====== ERROR: illegal write of size 16 byte(s)
@@ -423,7 +423,7 @@ mssanitizer --tool=racecheck --check-cross-npu-races=yes application
 
 Race check outputs information to describe the memory race access risks between pipes of the operator.
 
-- The following example indicates that there is a write-before-read race risk on the UB within the Vector core of AI Core 0. The PIPE_MTE2 pipeline writes to the 0x0 address, and this operation corresponds to line 17 in the operator implementation file `add_custom.cpp`. The PIPE_MTE3 pipeline reads the 0x0 address, and this operation corresponds to line 22 in the operator implementation file `add_custom.cpp`.
+- The following example indicates that there is a write-before-read race risk on the GM within the Vector core of AI Core 0. The PIPE_MTE2 pipeline writes to the 0x0 address, and this operation corresponds to line 17 in the operator implementation file `add_custom.cpp`. The PIPE_MTE3 pipeline reads the 0x0 address, and this operation corresponds to line 22 in the operator implementation file `add_custom.cpp`.
 
     ```text
     ====== ERROR: Potential RAW hazard detected at GM in kernel_float on device 0: // Race event type, abnormal memory block information, and name of the kernel function where race occurs
@@ -479,9 +479,11 @@ When running the msSanitizer tool, run the following command to enable the unini
 mssanitizer --tool=initcheck application   // Application indicates the user program
 ```
 
-By default, the tool checks only the stack space (`stack`, corresponding to PRIVATE). Use `--initcheck-address-space` to specify the check scope. The supported address spaces are `stack`, `gm`, `ub`, `l0a`, `l0b`, `l0c`, `l1`, and `all`. Separate multiple address spaces with commas. This option takes effect only when `--tool=initcheck` is enabled. The check capability is still limited by the address spaces that the chip supports.
+By default, the tool checks only the stack space. Use `--initcheck-address-space` to specify the check scope. The supported address spaces are `stack`, `gm`, `ub`, `l0a`, `l0b`, `l0c`, `l1`, and `all`. Separate multiple address spaces with commas. This option takes effect only when `--tool=initcheck` is enabled, and the specific check capability is limited by the address spaces that the chip supports.
 
-**Upgrade note:** Earlier versions checked all supported address spaces by default. The current version changes the default to check only the stack space. If you do not explicitly specify a check scope, the tool prompts you once before it starts the check. To retain the checks that earlier versions performed on spaces such as GM, UB, L1, and L0, add `--initcheck-address-space=all`. An uninitialized read in an address space that is not selected does not generate an uninitialization check report, and therefore does not trigger the exit code set by `--error-exitcode`.
+> [!NOTE]
+>
+> Earlier versions checked all supported address spaces by default. The current version checks only the stack space by default. If you do not explicitly specify a check scope, the tool prompts you once before it starts the check. To retain the checks that earlier versions performed on spaces such as GM, UB, L0, and L1, add the following option: `--initcheck-address-space=all`. An uninitialized read in an address space that is not selected does not generate an uninitialization check report, and therefore does not trigger the exit code set by `--error-exitcode`.
 
 ```shell
 mssanitizer --tool=initcheck --initcheck-address-space=stack,gm application
@@ -591,7 +593,7 @@ If redundant `SetFlag` instructions exist, all subsequent operator synchronizati
     Ctrl-C received. Running kernel will be killed, and you can press Ctrl-C again to force quit.
     ```
 
-- When the operator terminated by Ctrl-C stops running, the tool prints the operator process exit information.
+- When the operator run is terminated by Ctrl-C, the tool prints the operator process exit information.
 
     ```text
     user program /date/XXX/test_fatbin exited by signal(2)
@@ -646,11 +648,11 @@ The configuration of each part is described as follows:
 1. `options`: CLI options of the tool. For details about the options and their default arguments, see [7.2 Options](#72-options).
 2. `user_program`: user operator program
 3. `user_options`: CLI options of the user program
-4. `--`: If the program to be loaded contains CLI options, use `--` to separate the tool from the user program before the program, for example, `mssanitizer -- application parameter1 parameter2 ...`.
+4. `--`: If the program to be loaded contains CLI arguments, use `--` before the program to separate the tool from the user program, for example, `mssanitizer -- application parameter1 parameter2 ...`.
 
 ### 7.2 Options
 
-**Table 1: Common options**
+**Table 5** Common options
 
 | Option| Description| Value| Mandatory (Yes or No)|
 | --- | --- | --- | --- |
@@ -675,7 +677,7 @@ The configuration of each part is described as follows:
 > - `255`: Tool parameter or configuration error (invalid option value, conflict between mutually exclusive options, invalid log file, no program to be checked is specified, and so on).
 > - `1`: The operator program fails to start (the program does not exist, it does not have execute permission, or process creation fails, and so on).
 
-**Table 2: Memory check options**
+**Table 6** Memory check options
 
 | Option| Description| Value| Mandatory (Yes or No)|
 | --- | --- | --- | --- |
@@ -686,7 +688,7 @@ The configuration of each part is described as follows:
 | --check-cann-heap | Enables memory check for the CANN software stack.| `yes`/`no` (default)| No|
 | --trace-non-default-spr-reg | Tracks instructions that use non-default registers.| `vector`<br>Note:<br>Currently, only vector instructions are supported. This function must be enabled together with memcheck. If memcheck is not enabled, this function does not take effect.| No|
 
-**Table 3: Race check options**
+**Table 7** Race check options
 
 | Option| Description| Value| Mandatory (Yes or No)|
 | --- | --- | --- | --- |
@@ -785,3 +787,4 @@ error  info   warn
 9. The tool does not support exception check for operators launched by configuring CCUs through aclnn for now.
 10. The tool does not support identifying the shared memory provided by HCCL for now.
 11. When an operator uses the `asc_atomic_inc`, `asc_atomic_dec`, `WaitPreBlockCalc`, and `GroupBarrier::Wait` APIs, race check reports read/write races because these APIs use a software synchronization mechanism internally. This message is a benign alarm and does not affect the actual running result of the operator.
+12. When the file mapping information generated by operator instrumentation exceeds 1 GB, the tool does not load the mapping, and the check report displays the source file name as `<unknown>`.

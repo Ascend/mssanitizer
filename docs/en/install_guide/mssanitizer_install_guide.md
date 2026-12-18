@@ -6,7 +6,7 @@
 
 This tool is integrated into CANN. If CANN is already installed and you do not need to update this tool, you can use it directly without following this document for installation.
 
-If CANN is not yet installed in your environment, see [CANN Quick Install](https://www.hiascend.com/cann/download) to install the Ascend NPU driver and CANN software (including the Toolkit and ops packages), and configure the environment variables.
+If CANN is not yet installed in your environment, see [CANN Quick Install](https://www.hiascend.com/en-sg/cann/download) to install the Ascend NPU driver and CANN software (including the Toolkit and ops packages), and configure the environment variables.
 
 To upgrade this tool separately or use the latest version, you can install it in one of the following ways: [Online Installation](#21-online-installation), [Offline Installation](#22-offline-installation), [Source Code Installation](#23-source-code-installation).
 
@@ -14,11 +14,11 @@ To upgrade this tool separately or use the latest version, you can install it in
 
 ### 2.1 Online Installation
 
-If your device has internet access, you can automatically download and install the tool with a single command. Go to the MindStudio [Download](https://www.hiascend.com/developer/software/mindstudio/download) page on the Ascend community, select the corresponding CANN version, and choose "Online Installation" as the installation method. The system then guides you through the remaining steps.
+If your device has internet access, you can automatically download and install the tool with a single command. Go to the MindStudio [Download](https://www.hiascend.com/en-sg/developer/software/mindstudio/download) page on the Ascend community, select the corresponding CANN version, and choose "Online Installation" as the installation method. The system then guides you through the remaining steps.
 
 ### 2.2 Offline Installation
 
-For devices in an enterprise intranet or other environments without internet access, first download the complete offline installation package on a machine with internet access, and then transfer it to the target device for installation. Go to the MindStudio [Download](https://www.hiascend.com/developer/software/mindstudio/download) page on the Ascend community, select the corresponding CANN version, and choose "Offline Installation" to obtain the installation package and instructions.
+For devices in an enterprise intranet or other environments without internet access, first download the complete offline installation package on a machine with internet access, and then transfer it to the target device for installation. Go to the MindStudio [Download](https://www.hiascend.com/en-sg/developer/software/mindstudio/download) page on the Ascend community, select the corresponding CANN version, and choose "Offline Installation" to obtain the installation package and instructions.
 
 ### 2.3 Source Code Installation
 
@@ -28,8 +28,8 @@ To use the functions of the latest code or modify the source code to enhance fun
 
 All source code compilation uses the standard MindStudio build environment.
 
-- For daily development or when you use a released image, refer to the [MindStudio Tool Development Environment Installation Guide](https://gitcode.com/Ascend/msot/blob/master/docs/en/common/dev_env_setup.md).
-- If you need to reproduce the environment from a base operating system, or to perform source code build verification or unit test verification, you must refer to the [MindStudio Unified Build Image Creation Guide](https://gitcode.com/Ascend/msot/blob/master/docs/en/common/docker_image_build_guide.md) to build the environment image on site from the openEuler base image.
+- For daily development or when you use a released image, see the [MindStudio Tool Development Environment Installation Guide](https://gitcode.com/Ascend/msot/blob/26.3.0/docs/en/common/dev_env_setup.md).
+- If you need to reproduce the environment from a base operating system, or to perform source code build verification or unit test verification, you must refer to the [MindStudio Unified Build Image Creation Guide](https://gitcode.com/Ascend/msot/blob/26.3.0/docs/en/common/docker_image_build_guide.md) to build the environment image on site from the openEuler base image.
 
 The source code compilation and unit test commands later in this document are all run in the container of the specified image or of the environment image built on site. The CANN software package version, GCC version, and Python version are subject to the Unified Build Image Creation Guide, and this repository does not maintain them separately.
 
@@ -39,7 +39,7 @@ After you enter the interactive container shell opened by `ctr_in.py`, run the f
 
 ```bash
 cd ~
-git clone https://gitcode.com/Ascend/mssanitizer.git
+git clone https://gitcode.com/Ascend/mssanitizer.git -b 26.3.0
 ```
 
 #### 2.3.2 Compilation
@@ -88,10 +88,7 @@ If an earlier version of the tool has been installed in the system, a message wi
 >
 > Installation path description.
 >
-> If the `ASCEND_HOME_PATH` environment variable has been configured in the environment, the tool will be installed in the `$ASCEND_HOME_PATH` directory.
-> Otherwise, the tool will be installed in the `$HOME/Ascend` directory by default.
-> To specify a custom installation path, use the `--install-path` option. For example:
-> `./mindstudio-sanitizer_*.run --install-path=./xxx --run` installs the runfile to the `xxx` directory.
+> If the `ASCEND_HOME_PATH` environment variable has been configured in the environment, the tool will be installed in the `$ASCEND_HOME_PATH` directory. Otherwise, the tool will be installed in the `$HOME/Ascend` directory by default. To specify a custom installation path, use the `--install-path` option. For example, `./mindstudio-sanitizer_*.run --install-path=./xxx --run` installs the runfile to the `xxx` directory.
 
 ## 3. Verifying the Installation
 
@@ -112,7 +109,7 @@ You can uninstall by following these steps:
 1. Download the script.
 
    ```bash
-   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.2.0/ms_install.py
+   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.3.0/ms_install.py
    ```
 
    > [!NOTE]
@@ -130,7 +127,7 @@ You can uninstall by following these steps:
 
    If the uninstallation is successful, the following information is printed:
 
-   ```text
+   ```output
    Successfully uninstalled 1 tool ({tools_name})
    ```
 
@@ -141,7 +138,7 @@ Upgrading means uninstalling the old version and then installing the new one. Si
 - Uninstall the old version first (see Section 4).
 - Then install the new version by following the methods in Section 2.
 
-You can run the `mssanitizer --version` command to view the version information about the current environment and then select the version to upgrade. When upgrading the version, pay attention to the version matching relationships. For details, see [Release Notes](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/master/release_notes.md).
+You can run the `mssanitizer --version` command to view the version information about the current environment and then select the version to upgrade. When upgrading the version, pay attention to the version matching relationships. For details, see [Release Notes](https://gitcode.com/Ascend/release-management/blob/master/MindStudio/26.3.0/release_notes_en.md).
 
 ## 6. FAQ
 

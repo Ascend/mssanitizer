@@ -2,7 +2,7 @@
 
 <br>
 
-Before anomaly detection, this feature filters out pathway events that are known not to be supported by the hardware. This reduces false alarms caused by such events. Filtering applies only to events that match the rules and does not disable anomaly detection for the entire operator.
+Before anomaly detection, this feature filters out pathway events that are known not to be supported by the hardware. This reduces false positives caused by such events. Filtering applies only to events that match the rules and does not disable anomaly detection for the entire operator.
 
 ## Contents
 
@@ -69,7 +69,7 @@ echo "TOOL_EXIT=$?"
 
 When a Kernel ends, the internal log of the tool outputs the **number of events** actually removed for each consumer and Kernel, for example:
 
-```text
+```output
 Pathway filter consumer:RaceSanitizer, kernel:kernel, deviceId:0, deviceType:36, removed events:1
 ```
 
