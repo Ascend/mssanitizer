@@ -21,11 +21,11 @@ namespace Sanitizer {
 RaceAlgImpl::RaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t blockDim)
     : RaceAlgBase(kernelType, deviceType, blockDim)
 {
-    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * C220_MIX_SUB_BLOCKDIM : 1;
+    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : 1;
     // 稀疏向量时钟：缺省分量全为 1，无需逐元素初始化
     vc_.resize(totalBlockNum * static_cast<uint8_t>(PipeType::SIZE));
     eventContainer_.Init(totalBlockNum);
-    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType);
+    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType, deviceType);
     memChecker_.Init(kernelType, deviceType, RaceCheckType::SINGLE_BLOCK_CHECK);
 }
 

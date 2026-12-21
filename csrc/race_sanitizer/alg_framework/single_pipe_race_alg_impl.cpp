@@ -75,9 +75,10 @@ uint32_t SinglePipeRaceAlgImpl::GetRaceCount() const
 
 inline bool SinglePipeRaceAlgImpl::ShouldCollectMemEvent(const SanEvent &event) const
 {
-    // Ascend 95 hardware handles hazards on PIPE_V.
+    // Ascend 950/960 hardware handles hazards on PIPE_V.
     return event.type == EventType::MEM_EVENT && event.pipe != PipeType::PIPE_S &&
-        event.pipe != PipeType::PIPE_S_CAL && (event.pipe != PipeType::PIPE_V || !IsAscend95(deviceType_));
+        event.pipe != PipeType::PIPE_S_CAL &&
+        (event.pipe != PipeType::PIPE_V || (!IsAscend95(deviceType_) && !IsAscend96(deviceType_)));
 }
 
 // 在PipeLine的Process()中被调用，处理不同类型event并推入memChecker_事件集，用于最后集中检测

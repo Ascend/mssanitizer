@@ -48,16 +48,6 @@ struct ChipInfo {
     uint64_t hbmSize;
 };
 
-inline bool HasSubBlocks(DeviceType deviceType)
-{
-    if (deviceType > DeviceType::ASCEND_910B_START && deviceType < DeviceType::ASCEND_910B_END) {
-        return true;
-    } else if (deviceType > DeviceType::ASCEND_950_START && deviceType < DeviceType::ASCEND_950_END) {
-        return true;
-    }
-    return false;
-}
-
 inline bool IsAscend95(DeviceType deviceType)
 {
     return deviceType > DeviceType::ASCEND_950_START && deviceType < DeviceType::ASCEND_950_END;
@@ -66,6 +56,22 @@ inline bool IsAscend95(DeviceType deviceType)
 inline bool IsAscend96(DeviceType deviceType)
 {
     return deviceType > DeviceType::ASCEND_960_START && deviceType < DeviceType::ASCEND_960_END;
+}
+
+inline bool HasSubBlocks(DeviceType deviceType)
+{
+    return (deviceType > DeviceType::ASCEND_910B_START && deviceType < DeviceType::ASCEND_910B_END) ||
+           IsAscend95(deviceType) || IsAscend96(deviceType);
+}
+
+inline uint8_t GetVecSubBlockDim(DeviceType deviceType)
+{
+    return IsAscend96(deviceType) ? 1U : 2U;
+}
+
+inline uint8_t GetMixSubBlockDim(DeviceType deviceType)
+{
+    return IsAscend96(deviceType) ? 2U : 3U;
 }
 
 /// 芯片内存信息，通过 ${ASCEND_HOME_PATH}/compiler/data/platform_config 路径获取

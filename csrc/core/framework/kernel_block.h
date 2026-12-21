@@ -33,6 +33,7 @@ public:
     void ParseSimtErrorRecord(std::vector<KernelRecord> &kernelRecords);
     bool ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords);
     RecordBlockHead GetRecordBlockHead() const { return simdRecordHead_; }
+    bool SupportSimt() const { return recordGlobalHead_.supportSimt; }
     uint64_t GetTotalBlockDim() const;
     uint64_t GetRecordNum() const { return simdRecordHead_.recordWriteCount; }
 

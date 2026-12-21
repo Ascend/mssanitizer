@@ -52,6 +52,10 @@ constexpr uint16_t MATRIX_FRACTAL_ROW_SIZE = 32;
 constexpr uint8_t C220_VEC_SUB_BLOCKDIM = 2;
 constexpr uint8_t C220_CUBE_SUB_BLOCKDIM = 1;
 constexpr uint8_t C220_MIX_SUB_BLOCKDIM = C220_VEC_SUB_BLOCKDIM + C220_CUBE_SUB_BLOCKDIM;
+// A6(Ascend960) 硬件原生 1:1（1 个 AIVEC + 1 个 AICUBE），按 [AIV, AIC] 2 槽排布
+constexpr uint8_t A6_VEC_SUB_BLOCKDIM = 1;
+constexpr uint8_t A6_CUBE_SUB_BLOCKDIM = 1;
+constexpr uint8_t A6_MIX_SUB_BLOCKDIM = A6_VEC_SUB_BLOCKDIM + A6_CUBE_SUB_BLOCKDIM;
 // 单核检测时不检测的核需要分配的内存大小，单位为M
 constexpr uint16_t SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE = 1;
 /// c220芯片架构，
@@ -70,8 +74,11 @@ constexpr int64_t C310_A5_DEVICE_VEC_PHYS_SMALL_BOUND_CORE_START_IDS = 18;
 constexpr int64_t C310_A5_DEVICE_VEC_PHYS_SMALL_BOUND_CORE_END_IDS = 53;
 constexpr int64_t C310_A5_DEVICE_VEC_PHYS_GREAT_BOUND_CORE_START_IDS = 72;
 
+/// A6(Ascend960)芯片：最大 80 对 AI Core（1:1 配比，共 160 个物理小核，coreId 范围 [0, 159]）
+constexpr int64_t A6_MAXCORE_NUM = 160;
+
 // 所有架构的最大核数
-constexpr int64_t MAX_AICORE_NUM = C310_A5_MAXCORE_NUM;
+constexpr int64_t MAX_AICORE_NUM = A6_MAXCORE_NUM;
 
 // GM地址写入时，优先写入RecordType，再写入Record；RecordType为32bit目的是为了后续写入GM时的地址对齐
 // 这里将不同种类的记录分成若干区间，之后新增记录时，只从每类的最后添加，这样可以保证枚举的底层值
@@ -609,7 +616,18 @@ struct DeviceInfoSummary {
     int32_t deviceId;
 };
 
-constexpr uint32_t UB_TOTAL_SIZE = 256U * 1024U;            // A5 UB 总容量
+constexpr uint32_t C220_UB_SIZE = 192U * 1024U;             // C220(A2/A3) UB 容量 (0x30000)
+constexpr uint32_t C310_UB_SIZE = 256U * 1024U;             // C310(A5) UB 总容量 (0x40000)
+constexpr uint32_t A6_UB_SIZE = 384U * 1024U;               // A6(Ascend960) UB 总容量 (0x60000)
+#if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__)
+constexpr uint32_t DEVICE_UB_SIZE = C220_UB_SIZE;
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+constexpr uint32_t DEVICE_UB_SIZE = A6_UB_SIZE;
+#else
+constexpr uint32_t DEVICE_UB_SIZE = C310_UB_SIZE;
+#endif
+
+constexpr uint32_t UB_TOTAL_SIZE = C310_UB_SIZE;            // A5 UB 总容量
 constexpr uint32_t UB_DC_MAX_SIZE = 128U * 1024U;           // Data Cache 最大容量
 constexpr uint32_t UB_DC_MIN_SIZE = 32U * 1024U;            // Data Cache 最小容量
 // Data Cache 起点最高为 256KB - 32KB（meta type 7 已含编译器自留的 8KB）；离线与在线必须使用同一上界

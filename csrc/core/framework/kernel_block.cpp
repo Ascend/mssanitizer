@@ -22,6 +22,7 @@
 #include <fstream>
 
 #include "constant.h"
+#include "platform_config.h"
 #include "record_defs.h"
 #include "record_format.h"
 #include "runtime_context.h"
@@ -613,7 +614,10 @@ std::unique_ptr<KernelBlock> KernelBlock::CreateKernelBlock(uint8_t const *memIn
     if (blockIdx == 0) {
         RuntimeContext::Instance().kernelDecodeState_->totalBlockDim = recordGlobalHead->kernelInfo.totalBlockDim;
         if (simdRecordHead->blockInfo.blockType == BlockType::AIVEC) {
-            RuntimeContext::Instance().kernelDecodeState_->vecSubBlockDim = simdRecordHead->blockInfo.vecSubBlockDim;
+            const auto deviceType = static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device);
+            RuntimeContext::Instance().kernelDecodeState_->vecSubBlockDim =
+                simdRecordHead->blockInfo.vecSubBlockDim > 0 ? simdRecordHead->blockInfo.vecSubBlockDim
+                                                             : GetVecSubBlockDim(deviceType);
         }
     }
     return kernelBlock;

@@ -215,9 +215,10 @@ void MemEventChecker::Init(KernelType kernelType, DeviceType deviceType, RaceChe
     result_ = std::make_shared<std::vector<RaceDispInfo>>();
 }
 
-void MemEventChecker::Init(uint32_t blockNum)
+void MemEventChecker::Init(uint32_t blockNum, DeviceType deviceType)
 {
     blockNum_ = blockNum;
+    deviceType_ = deviceType;
     this->checkType_ = RaceCheckType::CROSS_NPU_CHECK;
     checkTypeMap_[RaceCheckType::CROSS_NPU_CHECK] = &MemEventChecker::IsCrossNpuRaceEvent;
     result_ = std::make_shared<std::vector<RaceDispInfo>>();
@@ -317,8 +318,8 @@ bool MemEventChecker::NeedCrossCoreCheck(const MemEvent &event1, const MemEvent 
         return false;
     }
 
-    // 非950系列芯片无需检查UB物理差异
-    if (!IsAscend95(this->deviceType_)) {
+    // 非 950/960 系列芯片无需检查 UB 物理差异
+    if (!IsAscend95(this->deviceType_) && !IsAscend96(this->deviceType_)) {
         return true;
     }
 
@@ -482,8 +483,8 @@ bool MemEventChecker::IsCrossNpuRaceEvent(EventIdxInfo &idxInfo1, EventIdxInfo &
     }
 
     if (!VectorClock::IsNotHappensBefore(event1.vt, event2.vt,
-                                         GetExpandPipeIdx(event1, blockNum_),
-                                         GetExpandPipeIdx(event2, blockNum_))) {
+                                         GetExpandPipeIdx(event1, blockNum_, deviceType_),
+                                         GetExpandPipeIdx(event2, blockNum_, deviceType_))) {
         return false;
     }
 
@@ -1110,7 +1111,8 @@ bool MemEventChecker::IsMemSpaceOverlap(const MemEvent &op1, const MemEvent &op2
     EventIdxInfo &idxInfo1, EventIdxInfo &idxInfo2) const
 {
     if (!op1.isDynamic && !op2.isDynamic) {
-        if (IsAscend95(deviceType_) && op1.memInfo.memType == MemType::UB && op2.memInfo.memType == MemType::UB &&
+        if ((IsAscend95(deviceType_) || IsAscend96(deviceType_)) &&
+            op1.memInfo.memType == MemType::UB && op2.memInfo.memType == MemType::UB &&
             op1.memInfo.hasDstCoreId && op2.memInfo.hasDstCoreId && op1.memInfo.dstCoreId != op2.memInfo.dstCoreId) {
             return false;
         }

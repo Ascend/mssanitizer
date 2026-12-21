@@ -113,22 +113,26 @@ inline bool NeedExpandBlockDim(KernelType kernelType, DeviceType deviceType)
     return kernelType == KernelType::MIX && HasSubBlocks(deviceType);
 }
 
-inline uint32_t GetEventExpandBlockIndex(const SanEvent &event)
+inline uint32_t GetEventExpandBlockIndex(const SanEvent &event, DeviceType deviceType = DeviceType::INVALID)
 {
+    const uint8_t vecSub = GetVecSubBlockDim(deviceType);
+    const uint8_t mixSub = GetMixSubBlockDim(deviceType);
     uint32_t aicoreIndex =
-        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId / C220_VEC_SUB_BLOCKDIM : event.loc.coreId;
+        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId / vecSub : event.loc.coreId;
     uint32_t subBlockIndex =
-        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId % C220_VEC_SUB_BLOCKDIM : C220_VEC_SUB_BLOCKDIM;
-    return aicoreIndex * C220_MIX_SUB_BLOCKDIM + subBlockIndex;
+        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId % vecSub : vecSub;
+    return aicoreIndex * mixSub + subBlockIndex;
 }
 
 // 仅依赖 loc 的重载：热点路径（如竞争判定里按事件算 pipe 索引）可避免构造整条 SanEvent
-inline uint32_t GetEventExpandBlockIndexByLoc(const LocInfo &loc) {
+inline uint32_t GetEventExpandBlockIndexByLoc(const LocInfo &loc, DeviceType deviceType = DeviceType::INVALID) {
+    const uint8_t vecSub = GetVecSubBlockDim(deviceType);
+    const uint8_t mixSub = GetMixSubBlockDim(deviceType);
     uint32_t aicoreIndex =
-        loc.blockType == BlockType::AIVEC ? loc.coreId / C220_VEC_SUB_BLOCKDIM : loc.coreId;
+        loc.blockType == BlockType::AIVEC ? loc.coreId / vecSub : loc.coreId;
     uint32_t subBlockIndex =
-        loc.blockType == BlockType::AIVEC ? loc.coreId % C220_VEC_SUB_BLOCKDIM : C220_VEC_SUB_BLOCKDIM;
-    return aicoreIndex * C220_MIX_SUB_BLOCKDIM + subBlockIndex;
+        loc.blockType == BlockType::AIVEC ? loc.coreId % vecSub : vecSub;
+    return aicoreIndex * mixSub + subBlockIndex;
 }
 
 inline uint32_t GetEventBlockIndexByLoc(const LocInfo &loc, KernelType kernelType, DeviceType deviceType,
@@ -139,7 +143,7 @@ inline uint32_t GetEventBlockIndexByLoc(const LocInfo &loc, KernelType kernelTyp
         }
         return loc.coreId;
     }
-    return GetEventExpandBlockIndexByLoc(loc);
+    return GetEventExpandBlockIndexByLoc(loc, deviceType);
 }
 
 inline uint32_t GetEventBlockIndex(const SanEvent &event, KernelType kernelType, DeviceType deviceType)
@@ -147,7 +151,7 @@ inline uint32_t GetEventBlockIndex(const SanEvent &event, KernelType kernelType,
     if (!NeedExpandBlockDim(kernelType, deviceType)) {
         return event.loc.coreId;
     }
-    return GetEventExpandBlockIndex(event);
+    return GetEventExpandBlockIndex(event, deviceType);
 }
 
 inline uint32_t GetEventBlockIndex(const SanEvent &event, KernelType kernelType, DeviceType deviceType, RaceCheckType checkType)
@@ -158,7 +162,7 @@ inline uint32_t GetEventBlockIndex(const SanEvent &event, KernelType kernelType,
         }
         return event.loc.coreId;
     }
-    return GetEventExpandBlockIndex(event);
+    return GetEventExpandBlockIndex(event, deviceType);
 }
 
 }  // namespace Sanitizer

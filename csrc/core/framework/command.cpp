@@ -368,7 +368,8 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
     }
 
     /// 当device支持simt并且是目标核的情况下才解析simt指令，否则会内存越界
-    if (checker.SupportSimt() && checker.IsTargetBlock(runtimeContext.currentBlockIdx_)) {
+    if (checker.SupportSimt() && kernelBlock->SupportSimt() &&
+        checker.IsTargetBlock(runtimeContext.currentBlockIdx_)) {
         std::vector<KernelRecord> kernelRecords;
         kernelBlock->ParseSimtErrorRecord(kernelRecords);
         for (const auto &record : kernelRecords) {

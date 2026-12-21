@@ -21,11 +21,11 @@ namespace Sanitizer {
 CrossCoreRaceAlgImpl::CrossCoreRaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t blockDim)
     : RaceAlgBase(kernelType, deviceType, blockDim)
 {
-    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * C220_MIX_SUB_BLOCKDIM : blockDim;
+    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
     vc_.resize(totalBlockNum * static_cast<uint8_t>(PipeType::SIZE));
     eventContainer_.Init(totalBlockNum);
     syncDB_.resize(totalBlockNum);
-    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType);
+    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType, deviceType);
     memChecker_.Init(kernelType, deviceType, RaceCheckType::CROSS_BLOCK_CHECK);
 }
 

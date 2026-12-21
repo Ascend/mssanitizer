@@ -48,6 +48,7 @@ void CrossNpuRaceAlgImpl::Init()
         DeviceInfoSummary deviceInfo{};
         std::size_t kernelCount;
         DeviceManager::Instance().Get(deviceId, deviceInfo);
+        deviceType_ = deviceInfo.device;
         KernelManager::Instance().GetKernelCount(deviceId, kernelCount);
 
         crossCoreSyncInfoContainer_[deviceIdx].resize(kernelCount);
@@ -61,17 +62,18 @@ void CrossNpuRaceAlgImpl::Init()
 
             maxBlockDim = std::max(maxBlockDim, kernelSummary.blockDim);
             uint32_t totalBlockNum = NeedExpandBlockDim(kernelSummary.kernelType, deviceInfo.device) ?
-                kernelSummary.blockDim * C220_MIX_SUB_BLOCKDIM : kernelSummary.blockDim;
-            crossCoreSyncInfoContainer_[deviceIdx][kernelIdx].Init(totalBlockNum, kernelSummary.kernelType);
+                kernelSummary.blockDim * GetMixSubBlockDim(deviceInfo.device) : kernelSummary.blockDim;
+            crossCoreSyncInfoContainer_[deviceIdx][kernelIdx].Init(
+                totalBlockNum, kernelSummary.kernelType, deviceInfo.device);
         }
     }
 
     // 向量时钟、eventContainer、核内同步数据库都用最大的 blockdim 进行初始化
-    totalBlockNum_ = maxBlockDim * C220_MIX_SUB_BLOCKDIM;
+    totalBlockNum_ = maxBlockDim * GetMixSubBlockDim(deviceType_);
     vc_.resize(deviceNum * totalBlockNum_ * static_cast<uint8_t>(PipeType::SIZE));
     eventContainer_.Init(totalBlockNum_, deviceNum);
     syncDB_.resize(deviceNum * totalBlockNum_);
-    memChecker_.Init(totalBlockNum_);
+    memChecker_.Init(totalBlockNum_, deviceType_);
 }
 
 bool CrossNpuRaceAlgImpl::SetDeviceInfo(DeviceInfoSummary const &deviceInfo, Config const &config)
@@ -103,7 +105,7 @@ void CrossNpuRaceAlgImpl::Do(const SanEvent& event)
     }
 
     CacheMstxCrossSet(event);
-    auto blockIndex = GetEventExpandBlockIndex(event);
+    auto blockIndex = GetEventExpandBlockIndex(event, deviceType_);
     eventContainer_.Push(event, PipeType::PIPE_S, blockIndex, event.loc.deviceIdx);
 }
 
@@ -114,11 +116,13 @@ bool CrossNpuRaceAlgImpl::IsFinished() const
 
 void CrossNpuRaceAlgImpl::CreateKernelBarrier(SanEvent event)
 {
+    const uint8_t vecSub = GetVecSubBlockDim(deviceType_);
+    const uint8_t mixSub = GetMixSubBlockDim(deviceType_);
     for (uint32_t blockIdx = 0; blockIdx < totalBlockNum_; ++blockIdx) {
-        event.loc.blockType = blockIdx % C220_MIX_SUB_BLOCKDIM == 2 ? BlockType::AICUBE : BlockType::AIVEC;
-        event.loc.coreId = blockIdx / C220_MIX_SUB_BLOCKDIM *
-            (event.loc.blockType == BlockType::AICUBE ? C220_CUBE_SUB_BLOCKDIM : C220_VEC_SUB_BLOCKDIM) +
-            (event.loc.blockType == BlockType::AICUBE ? 0 : blockIdx % C220_MIX_SUB_BLOCKDIM);
+        event.loc.blockType = blockIdx % mixSub == vecSub ? BlockType::AICUBE : BlockType::AIVEC;
+        event.loc.coreId = blockIdx / mixSub *
+            (event.loc.blockType == BlockType::AICUBE ? C220_CUBE_SUB_BLOCKDIM : vecSub) +
+            (event.loc.blockType == BlockType::AICUBE ? 0 : blockIdx % mixSub);
         for (uint32_t pipeIdx = 1; pipeIdx < static_cast<uint32_t>(PipeType::SIZE); ++pipeIdx) {
             event.pipe = static_cast<PipeType>(pipeIdx);
             eventContainer_.Push(event, PipeType::PIPE_S, blockIdx, event.loc.deviceIdx);
@@ -148,7 +152,7 @@ ReturnType CrossNpuRaceAlgImpl::ProcessEvent(const SanEvent& event)
         e.pipe = event.pipe;
         e.loc.blockType = event.loc.blockType;
         e.timeInfo = timeInfoPool_.Alloc(vc_[curPipe]);
-        auto blockIdx = GetEventExpandBlockIndex(event);
+        auto blockIdx = GetEventExpandBlockIndex(event, deviceType_);
         eventContainer_.Push(std::move(e), e.pipe, blockIdx, event.loc.deviceIdx);
         eventContainer_.Push(event, event.pipe, blockIdx, event.loc.deviceIdx);
         return ReturnType::PROCESS_OK;
@@ -188,7 +192,7 @@ ReturnType CrossNpuRaceAlgImpl::ProcessSanitizerControlEvent(const SanEvent& eve
         uint32_t curPipe = eventContainer_.GetQueIndex();
         KernelBarrierEvent &kernelBarrier = kernelBarrier_[event.loc.deviceIdx][event.loc.kernelIdx];
         std::size_t totalSize = totalBlockNum_ * static_cast<std::size_t>(PipeType::SIZE);
-        uint32_t blockIdx = GetEventExpandBlockIndex(event);
+        uint32_t blockIdx = GetEventExpandBlockIndex(event, deviceType_);
 
         VectorTime vt;
         if (!kernelBarrier.Wait(totalSize, {blockIdx, event.pipe}, vc_[curPipe], vt)) {
@@ -236,7 +240,7 @@ ReturnType CrossNpuRaceAlgImpl::ProcessSyncEvent(const SanEvent& event)
     e.info.eventId = static_cast<uint8_t>(event.eventInfo.syncInfo.eventId);
     e.info.memType = static_cast<uint8_t>(event.eventInfo.syncInfo.memType);
     e.info.isRetrogress = event.eventInfo.syncInfo.isRetrogress;
-    uint32_t blockIdx = GetEventExpandBlockIndex(event);
+    uint32_t blockIdx = GetEventExpandBlockIndex(event, deviceType_);
     uint32_t dstPipe = eventContainer_.FlattenPipeIdx(static_cast<uint32_t>(event.pipe), blockIdx, event.loc.deviceIdx);
     // set事件，更新向量时间，设置同步标志
     if (event.eventInfo.syncInfo.opType == SyncType::SET_FLAG) {

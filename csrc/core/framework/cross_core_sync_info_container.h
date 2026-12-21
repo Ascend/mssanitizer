@@ -20,6 +20,7 @@
 #include <queue>
 #include <map>
 #include "core/framework/event_def.h"
+#include "core/framework/platform_config.h"
 
 namespace Sanitizer {
 
@@ -87,7 +88,7 @@ using BlockSyncEvent = std::array<BlockSyncInfo, MAX_FLAG_ID>;
 // setVec用于储存ffts_cross_core_sync指定mode、flag的向量时钟, waitVec用于存储block收到的指定mode、flag的同步向量时钟
 class CrossCoreSyncInfoContainer {
 public:
-    void Init(uint32_t blockNum, KernelType kernelType);
+    void Init(uint32_t blockNum, KernelType kernelType, DeviceType deviceType = DeviceType::INVALID);
     // 设置同步向量时钟
     void SetBlockSyncInfo(uint8_t flagId, FftsSyncMode mode, uint32_t blockIdx, const VectorTime &vectorTime,
                           uint8_t vecSubBlockDim = 2, const LocInfo &loc = {}, uint64_t serialNo = 0);
@@ -120,6 +121,7 @@ public:
     // 获取同步向量时钟并更新本地时钟-mstx多核同步
     bool GetMstxCrossInfo(const MstxCrossInfo &stubInfo, VectorTime& localBlockTime);
 private:
+    bool IsAicBlock(uint32_t blockIndex) const;
     uint32_t GetAIVCount();
     uint32_t GetAICCount();
     void SetMode0SyncInfo(uint8_t flagId, uint32_t blockIdx, const VectorTime &vectorTime);
@@ -138,7 +140,10 @@ private:
 private:
     uint32_t maxBlockNum_ = 0;
     KernelType kernelType_{};
-    // 一个 blockDim 上实际运行的 AIV 核数（默认 2）
+    // 硬件架构原生每组 AIV 数与总子核槽数（910B/950: 2/3；960: 1/2）
+    uint8_t defaultVecSubBlockDim_ = C220_VEC_SUB_BLOCKDIM;
+    uint8_t mixSubBlockDim_ = C220_MIX_SUB_BLOCKDIM;
+    // 一个 blockDim 上实际运行的 AIV 核数（910B/950 默认 2，960 默认 1）
     uint8_t vecSubBlockDim_ = C220_VEC_SUB_BLOCKDIM;
     std::vector<BlockSyncEvent> blockSyncEvent_;
     std::vector<BlockSoftSyncInfo> blockSoftSyncInfo_;

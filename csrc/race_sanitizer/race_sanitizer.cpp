@@ -386,12 +386,12 @@ bool RaceSanitizer::DoesDcciHaveEffect(SanEvent const &event, DcciRecord const &
         return true;
     }
 
-    // dcci 作用于 Scalar DCache，粒度取 AIC/AIV DCache 行大小：A2/A3(2201) 与 A5(3510) 均为 64B。
+    // dcci 作用于 Scalar DCache，粒度取 AIC/AIV DCache 行大小：A2/A3(2201)、A5(3510) 与 A6(9201) 均为 64B。
     // 不是 L2 行（A2 512B、A5 128B/512B），也不是 host tiling 的 GetCacheLineSize()(256B)。
     std::size_t cacheLineSize;
     if (deviceType_ > DeviceType::ASCEND_910B_START && deviceType_ < DeviceType::ASCEND_910B_END) {
         cacheLineSize = 64;
-    } else if (deviceType_ > DeviceType::ASCEND_950_START && deviceType_ < DeviceType::ASCEND_950_END) {
+    } else if (IsAscend95(deviceType_) || IsAscend96(deviceType_)) {
         cacheLineSize = 64;
     } else {
         SAN_WARN_LOG("Device type %u not in cache line spec map", static_cast<uint32_t>(deviceType_));

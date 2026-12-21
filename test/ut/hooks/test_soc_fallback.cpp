@@ -39,11 +39,18 @@ TEST_F(SocFallbackTest, rejects_unknown_or_incomplete_prefixes) {
 
 // 拒绝名单的优先级由 common UT 覆盖，hook 不再复制名单或通过宏替换名单。
 TEST_F(SocFallbackTest, default_devices_have_valid_specs) {
-    for (const auto device : {Sanitizer::DeviceType::ASCEND_910B_DEFAULT, Sanitizer::DeviceType::ASCEND_950_DEFAULT}) {
+    for (const auto device : {Sanitizer::DeviceType::ASCEND_910B_DEFAULT,
+                              Sanitizer::DeviceType::ASCEND_950_DEFAULT,
+                              Sanitizer::DeviceType::ASCEND_960_DEFAULT}) {
         EXPECT_EQ(1U, Sanitizer::CHIP_INFO_MAP.count(device));
         EXPECT_TRUE(Sanitizer::HasSubBlocks(device));
     }
-    EXPECT_EQ(1U, Sanitizer::CHIP_INFO_MAP.count(Sanitizer::DeviceType::ASCEND_960_DEFAULT));
+    EXPECT_EQ(2U, Sanitizer::GetVecSubBlockDim(Sanitizer::DeviceType::ASCEND_910B_DEFAULT));
+    EXPECT_EQ(3U, Sanitizer::GetMixSubBlockDim(Sanitizer::DeviceType::ASCEND_910B_DEFAULT));
+    EXPECT_EQ(2U, Sanitizer::GetVecSubBlockDim(Sanitizer::DeviceType::ASCEND_950_DEFAULT));
+    EXPECT_EQ(3U, Sanitizer::GetMixSubBlockDim(Sanitizer::DeviceType::ASCEND_950_DEFAULT));
+    EXPECT_EQ(1U, Sanitizer::GetVecSubBlockDim(Sanitizer::DeviceType::ASCEND_960_DEFAULT));
+    EXPECT_EQ(2U, Sanitizer::GetMixSubBlockDim(Sanitizer::DeviceType::ASCEND_960_DEFAULT));
     EXPECT_TRUE(Sanitizer::IsAscend95(Sanitizer::DeviceType::ASCEND_950_DEFAULT));
     EXPECT_FALSE(Sanitizer::IsAscend95(Sanitizer::DeviceType::ASCEND_910B_DEFAULT));
     EXPECT_TRUE(Sanitizer::IsAscend96(Sanitizer::DeviceType::ASCEND_960_DEFAULT));

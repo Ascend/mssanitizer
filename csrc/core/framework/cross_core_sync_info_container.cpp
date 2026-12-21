@@ -19,10 +19,12 @@
 #include "core/framework/utility/log.h"
 
 namespace Sanitizer {
-void CrossCoreSyncInfoContainer::Init(uint32_t blockNum, KernelType kernelType)
+void CrossCoreSyncInfoContainer::Init(uint32_t blockNum, KernelType kernelType, DeviceType deviceType)
 {
     maxBlockNum_ = blockNum;
     kernelType_ = kernelType;
+    defaultVecSubBlockDim_ = Sanitizer::GetVecSubBlockDim(deviceType);
+    mixSubBlockDim_ = Sanitizer::GetMixSubBlockDim(deviceType);
     // 跨 kernel 复用时，残留的 set 会让本 kernel 的 wait 被过期 set 满足（导致漏报），必须整体清空：
     // semCores_ 停在上一轮未完成态会让本 kernel 的 SyncAll 直接返回 false（导致误报 pipe 阻塞）。
     blockSyncEvent_.assign(blockNum, BlockSyncEvent{});
@@ -30,16 +32,16 @@ void CrossCoreSyncInfoContainer::Init(uint32_t blockNum, KernelType kernelType)
     mstxCrossSetMap_.clear();
     semCores_.Reset(0);
     flagIdWarnInfo_.clear();
-    // 复位成默认值，避免上一 kernel 的 vec 子核数残留。
-    vecSubBlockDim_ = C220_VEC_SUB_BLOCKDIM;
+    // 复位成芯片默认值，避免上一 kernel 的 vec 子核数残留。
+    vecSubBlockDim_ = defaultVecSubBlockDim_;
 }
 
-bool IsAIC(uint32_t blockIndex, KernelType kernelType)
+bool CrossCoreSyncInfoContainer::IsAicBlock(uint32_t blockIndex) const
 {
-    if (kernelType == KernelType::AICUBE) {
+    if (kernelType_ == KernelType::AICUBE) {
         return true;
-    } else if (kernelType == KernelType::MIX) {
-        return blockIndex % C220_MIX_SUB_BLOCKDIM == C220_VEC_SUB_BLOCKDIM;
+    } else if (kernelType_ == KernelType::MIX) {
+        return blockIndex % mixSubBlockDim_ == defaultVecSubBlockDim_;
     }
     return false;
 }
@@ -47,8 +49,9 @@ bool IsAIC(uint32_t blockIndex, KernelType kernelType)
 uint32_t CrossCoreSyncInfoContainer::GetAIVCount()
 {
     if (kernelType_ == KernelType::MIX) {
-        // vec 子核数必须用实际上报值：__mix__(0,1) 只有 1 个，按固定 2 算会让全 AIV 阻塞的到齐数异常，误报卡死。
-        return maxBlockNum_ / C220_MIX_SUB_BLOCKDIM * vecSubBlockDim_;
+        // vec 子核数必须用实际上报值：__mix__(0,1) 或 A6 原生 1:1 只有 1 个，按固定 2 算会让全 AIV 阻塞到齐数异常。
+        uint8_t effectiveVecSub = std::min(vecSubBlockDim_, defaultVecSubBlockDim_);
+        return maxBlockNum_ / mixSubBlockDim_ * effectiveVecSub;
     }
     return maxBlockNum_;
 }
@@ -56,7 +59,7 @@ uint32_t CrossCoreSyncInfoContainer::GetAIVCount()
 uint32_t CrossCoreSyncInfoContainer::GetAICCount()
 {
     if (kernelType_ == KernelType::MIX) {
-        return maxBlockNum_ / C220_MIX_SUB_BLOCKDIM;
+        return maxBlockNum_ / mixSubBlockDim_;
     }
     return maxBlockNum_;
 }
@@ -68,25 +71,27 @@ void CrossCoreSyncInfoContainer::UpdateSyncInfoInMode0(uint8_t flagId)
     if (blockType == BlockType::AIVEC) {
         // 先获取最新向量时钟，再更新到所有block
         for (uint32_t i = 0; i < maxBlockNum_; i++) {
-            if (!IsAIC(i, kernelType_) && !blockSyncEvent_[i][flagId].setVec0.empty()) {
+            if (!IsAicBlock(i) && !blockSyncEvent_[i][flagId].setVec0.empty()) {
                 VectorClock::UpdateVectorTime(blockSyncEvent_[i][flagId].setVec0.front(), vt);
                 blockSyncEvent_[i][flagId].setVec0.pop();
             }
         }
         for (uint32_t i = 0; i < maxBlockNum_; i++) {
-            if (!IsAIC(i, kernelType_)) {
+            if (!IsAicBlock(i)) {
                 blockSyncEvent_[i][flagId].waitVec.push(vt);
             }
         }
     } else {
-        for (uint32_t block = C220_VEC_SUB_BLOCKDIM; block < maxBlockNum_; block += C220_MIX_SUB_BLOCKDIM) {
-            if (!blockSyncEvent_[block][flagId].setVec0.empty()) {
+        for (uint32_t block = 0; block < maxBlockNum_; ++block) {
+            if (IsAicBlock(block) && !blockSyncEvent_[block][flagId].setVec0.empty()) {
                 VectorClock::UpdateVectorTime(blockSyncEvent_[block][flagId].setVec0.front(), vt);
                 blockSyncEvent_[block][flagId].setVec0.pop();
             }
         }
-        for (uint32_t block = C220_VEC_SUB_BLOCKDIM; block < maxBlockNum_; block += C220_MIX_SUB_BLOCKDIM) {
-            blockSyncEvent_[block][flagId].waitVec.push(vt);
+        for (uint32_t block = 0; block < maxBlockNum_; ++block) {
+            if (IsAicBlock(block)) {
+                blockSyncEvent_[block][flagId].waitVec.push(vt);
+            }
         }
     }
 }
@@ -96,16 +101,18 @@ void CrossCoreSyncInfoContainer::SetMode0SyncInfo(uint8_t flagId, uint32_t block
     blockSyncEvent_[blockIdx][flagId].setVec0.push(vectorTime);
     uint32_t setCount = 0;
     // AIC
-    if (IsAIC(blockIdx, kernelType_)) {
-        for (uint32_t i = 2; i < maxBlockNum_; i += C220_MIX_SUB_BLOCKDIM) {
-            setCount += blockSyncEvent_[i][flagId].setVec0.empty() ? 0 : 1;
+    if (IsAicBlock(blockIdx)) {
+        for (uint32_t i = 0; i < maxBlockNum_; ++i) {
+            if (IsAicBlock(i)) {
+                setCount += blockSyncEvent_[i][flagId].setVec0.empty() ? 0 : 1;
+            }
         }
         if (setCount == GetAICCount()) {
             UpdateSyncInfoInMode0<BlockType::AICUBE>(flagId);
         }
     } else {
         for (uint32_t i = 0; i < maxBlockNum_; i++) {
-            if (!IsAIC(i, kernelType_)) {
+            if (!IsAicBlock(i)) {
                 setCount += blockSyncEvent_[i][flagId].setVec0.empty() ? 0 : 1;
             }
         }
@@ -117,12 +124,12 @@ void CrossCoreSyncInfoContainer::SetMode0SyncInfo(uint8_t flagId, uint32_t block
 // mode1:group内AIV->AIV
 void CrossCoreSyncInfoContainer::SetMode1SyncInfo(uint8_t flagId, uint32_t blockIdx, const VectorTime &vectorTime)
 {
-    if (IsAIC(blockIdx, kernelType_)) {
+    if (IsAicBlock(blockIdx) || defaultVecSubBlockDim_ <= 1U) {
         return;
     }
     // 同group对端AIV blockIdx
-    uint32_t aivInGroup = (C220_VEC_SUB_BLOCKDIM - blockIdx % C220_MIX_SUB_BLOCKDIM - 1) +
-        blockIdx / C220_MIX_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM;
+    uint32_t aivInGroup = (defaultVecSubBlockDim_ - blockIdx % mixSubBlockDim_ - 1U) +
+        blockIdx / mixSubBlockDim_ * mixSubBlockDim_;
     if (!blockSyncEvent_[aivInGroup][flagId].setVec1.empty()) {
         VectorTime blv = blockSyncEvent_[aivInGroup][flagId].setVec1.front();
         VectorClock::UpdateVectorTime(vectorTime, blv);
@@ -133,7 +140,7 @@ void CrossCoreSyncInfoContainer::SetMode1SyncInfo(uint8_t flagId, uint32_t block
     }
     blockSyncEvent_[blockIdx][flagId].setVec1.push(vectorTime);
 }
-// mode2:AIV->AIC或AIC->AIV, AIV->AIC需要两个AIV均设置发送同步信号
+// mode2:AIV->AIC或AIC->AIV, 2:1 模式下 AIV->AIC 需要两个 AIV 均设置发送同步信号；1:1 模式下单对单配对
 void CrossCoreSyncInfoContainer::SetMode2SyncInfo(uint8_t flagId, uint32_t blockIdx, const VectorTime &vectorTime,
                                                   uint8_t vecSubBlockDim)
 {
@@ -144,16 +151,24 @@ void CrossCoreSyncInfoContainer::SetMode2SyncInfo(uint8_t flagId, uint32_t block
 
     blockSyncEvent_[blockIdx][flagId].setVec2.push(vectorTime);
 
+    if (defaultVecSubBlockDim_ == 1U) {
+        // 硬件原生 1:1（2 槽布局 [AIV, AIC]）：相邻槽位直接配对
+        uint32_t peerIdx = IsAicBlock(blockIdx) ? (blockIdx - 1U) : (blockIdx + 1U);
+        if (peerIdx < maxBlockNum_) {
+            blockSyncEvent_[peerIdx][flagId].waitVec.push(vectorTime);
+        }
+        blockSyncEvent_[blockIdx][flagId].setVec2.pop();
+        return;
+    }
+
     if (vecSubBlockDim == 1) {
-        // vec:cube = 1:1
-        if (IsAIC(blockIdx, kernelType_)) {
-            // cube核
+        // A5 3 槽布局上的软件 1:1（vec:cube = 1:1）
+        if (IsAicBlock(blockIdx)) {
             uint32_t aivInGroup = blockIdx / C220_MIX_SUB_BLOCKDIM / C220_VEC_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM +
                                   blockIdx / C220_MIX_SUB_BLOCKDIM % C220_VEC_SUB_BLOCKDIM;
             blockSyncEvent_[aivInGroup][flagId].waitVec.push(vectorTime);
             blockSyncEvent_[blockIdx][flagId].setVec2.pop();
         } else {
-            // vec核
             uint32_t aicInGroup = C220_MIX_SUB_BLOCKDIM * (blockIdx / C220_MIX_SUB_BLOCKDIM * C220_VEC_SUB_BLOCKDIM +
                                   blockIdx % C220_MIX_SUB_BLOCKDIM) + C220_VEC_SUB_BLOCKDIM;
             blockSyncEvent_[aicInGroup][flagId].waitVec.push(vectorTime);
@@ -161,13 +176,11 @@ void CrossCoreSyncInfoContainer::SetMode2SyncInfo(uint8_t flagId, uint32_t block
         }
     } else {
         // vec:cube = 2:1
-        if (IsAIC(blockIdx, kernelType_)) {
-            // cube核
+        if (IsAicBlock(blockIdx)) {
             blockSyncEvent_[blockIdx - 1U][flagId].waitVec.push(vectorTime);
             blockSyncEvent_[blockIdx - 2U][flagId].waitVec.push(vectorTime);
             blockSyncEvent_[blockIdx][flagId].setVec2.pop();
         } else {
-            // vec核
             uint32_t aivInGroup = (C220_VEC_SUB_BLOCKDIM - blockIdx % C220_MIX_SUB_BLOCKDIM - 1) +
                                   blockIdx / C220_MIX_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM;
             if (blockSyncEvent_[aivInGroup][flagId].setVec2.empty()) {
@@ -183,7 +196,7 @@ void CrossCoreSyncInfoContainer::SetMode2SyncInfo(uint8_t flagId, uint32_t block
     }
 }
 
-// mode4:AIV0->AIC, AIV1->AIC或AIC->AIV0, AIC->AIV1, AIV0/AIV1可单独触发AIC等待
+// mode4:AIV0->AIC, AIV1->AIC或AIC->AIV0, AIC->AIV1, AIV0/AIV1可单独触发AIC等待；A6 1:1 下 flagId 有效范围 0~15
 void CrossCoreSyncInfoContainer::SetMode4SyncInfo(uint8_t syncId, uint32_t blockIdx, const VectorTime &vectorTime,
     uint8_t vecSubBlockDim, const LocInfo &loc, uint64_t serialNo)
 {
@@ -191,22 +204,28 @@ void CrossCoreSyncInfoContainer::SetMode4SyncInfo(uint8_t syncId, uint32_t block
         SAN_WARN_LOG("Set SyncInfo Mode 4 failed due to VecSubBlockDim error");
         return;
     }
-    // AIV上syncID超过15时属于不合法范围，硬件会截断高bit位，工具需同步截断以避免死锁误报
-    // 同时收集参数异常告警，检测结束时主动提示用户AIV核flag_id参数非法
-    if (!IsAIC(blockIdx, kernelType_) && syncId >= 16) {
+    // AIV（及 A6 原生 1:1 下的 AIC）syncID 超过 15 时硬件截断高 bit，同步截断以避免死锁误报
+    if ((!IsAicBlock(blockIdx) || defaultVecSubBlockDim_ == 1U) && syncId >= 16) {
         AddFlagIdWarnInfo(syncId, loc, serialNo);
         syncId = syncId & 0xF;
     }
     blockSyncEvent_[blockIdx][syncId].setVec4.push(vectorTime);
+    if (defaultVecSubBlockDim_ == 1U) {
+        // 硬件原生 1:1（2 槽布局 [AIV, AIC]）：相邻槽位直接配对
+        uint32_t peerIdx = IsAicBlock(blockIdx) ? (blockIdx - 1U) : (blockIdx + 1U);
+        if (peerIdx < maxBlockNum_) {
+            blockSyncEvent_[peerIdx][syncId].intrablockwaitVec.push(vectorTime);
+        }
+        blockSyncEvent_[blockIdx][syncId].setVec4.pop();
+        return;
+    }
     if (vecSubBlockDim == 1) {
-        // vec:cube = 1:1
-        if (IsAIC(blockIdx, kernelType_)) {
-            // cube核
+        // A5 3 槽布局上的软件 1:1（vec:cube = 1:1）
+        if (IsAicBlock(blockIdx)) {
             uint32_t aivInGroup = blockIdx / C220_MIX_SUB_BLOCKDIM / C220_VEC_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM +
                                   blockIdx / C220_MIX_SUB_BLOCKDIM % C220_VEC_SUB_BLOCKDIM;
             blockSyncEvent_[aivInGroup][syncId].intrablockwaitVec.push(vectorTime);
         } else {
-            // vec核
             uint32_t aicInGroup = C220_MIX_SUB_BLOCKDIM * (blockIdx / C220_MIX_SUB_BLOCKDIM * C220_VEC_SUB_BLOCKDIM +
                                   blockIdx % C220_MIX_SUB_BLOCKDIM) + C220_VEC_SUB_BLOCKDIM;
             blockSyncEvent_[aicInGroup][syncId].intrablockwaitVec.push(vectorTime);
@@ -214,26 +233,19 @@ void CrossCoreSyncInfoContainer::SetMode4SyncInfo(uint8_t syncId, uint32_t block
         blockSyncEvent_[blockIdx][syncId].setVec4.pop();
     } else {
         // vec:cube = 2:1, 该模式下AIV0/1单独与AIC配对
-        if (IsAIC(blockIdx, kernelType_)) {
-            // cube核
+        if (IsAicBlock(blockIdx)) {
             if (syncId <= 15) {
-                // 此时cube core匹配vector core0 的 0~15
                 blockSyncEvent_[blockIdx - 2U][syncId].intrablockwaitVec.push(vectorTime);
-            } else if (syncId >= 16 && syncId <= 31)
-            {
-                // 此时cube core匹配vector core1 的 0~15
+            } else if (syncId >= 16 && syncId <= 31) {
                 blockSyncEvent_[blockIdx - 1U][syncId - 16].intrablockwaitVec.push(vectorTime);
             }
             blockSyncEvent_[blockIdx][syncId].setVec4.pop();
         } else {
-            // vec核
             uint32_t aicInGroup = 2 + blockIdx / C220_MIX_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM;
             uint32_t aiv0InGroup = blockIdx / C220_MIX_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM;
             if (blockIdx == aiv0InGroup) {
-                // vector core0
                 blockSyncEvent_[aicInGroup][syncId].intrablockwaitVec.push(vectorTime);
             } else {
-                // vector core1
                 blockSyncEvent_[aicInGroup][syncId + 16].intrablockwaitVec.push(vectorTime);
             }
             blockSyncEvent_[blockIdx][syncId].setVec4.pop();
@@ -303,8 +315,8 @@ bool CrossCoreSyncInfoContainer::GetIntraBlockSyncInfo(uint8_t syncId, uint32_t 
     if (blockIdx >= maxBlockNum_) {
         return false;
     }
-    // AIV上syncID超过15时属于不合法范围，硬件会截断高bit位，工具需同步截断以避免死锁误报
-    if (!IsAIC(blockIdx, kernelType_) && syncId >= 16) {
+    // AIV（及 A6 原生 1:1 下的 AIC）syncID 超过 15 时硬件截断高 bit，同步截断以避免死锁误报
+    if ((!IsAicBlock(blockIdx) || defaultVecSubBlockDim_ == 1U) && syncId >= 16) {
         syncId = syncId & 0xF;
     }
     if (!blockSyncEvent_[blockIdx][syncId].intrablockwaitVec.empty()) {

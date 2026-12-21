@@ -53,11 +53,12 @@ private:
     ReturnType ProcessMstxCrossCoreBarrier(const SanEvent& event);
     ReturnType ProcessMstxCrossNpuBarrier(const SanEvent& event);
     ReturnType ProcessDynamicMemEvent(const SanEvent& event);
-    // 跨核只检测 GM（Ascend95 上额外放行 UB）；其余（UB/L1/L0…）为 core-private 访问，
+    // 跨核只检测 GM（Ascend95/Ascend96 上额外放行 UB）；其余（UB/L1/L0…）为 core-private 访问，
     // 跨核不可能竞争，可在 stage-1 直接过滤 / stage-2 直接丢弃
     inline bool NeedCrossCoreMemCheck(MemType memType) const
     {
-        return memType == MemType::GM || (IsAscend95(this->deviceType_) && memType == MemType::UB);
+        return memType == MemType::GM ||
+            ((IsAscend95(this->deviceType_) || IsAscend96(this->deviceType_)) && memType == MemType::UB);
     }
 
 private:

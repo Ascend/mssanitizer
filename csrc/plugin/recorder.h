@@ -159,11 +159,14 @@ AICORE_FUNC_HEAD uint64_t CalcDumpBlockIdx(BlockType &blockType, uint64_t blockI
         dumpIdx += (blockIdx + 1) * (C220_MIX_SUB_BLOCKDIM - 1);
     }
 #elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
-    // A6(dav-920r1) 当前 LaunchInitFinalize 按非展开槽位分配(dumpIdx == blockIdx)，仅区分 Cube/Vec/Mix 核类型
+    // A6(dav-920r1) 硬件原生 1:1，与 LaunchInitFinalize 按 2 槽 [AIV, AIC] 展开一致
+    vecSubBlockDim = A6_VEC_SUB_BLOCKDIM;
 #if defined(__DAV_CUBE__) && !defined(__DAV_VEC__)
     blockType = BlockType::AICUBE;
+    dumpIdx = blockIdx * A6_MIX_SUB_BLOCKDIM + A6_VEC_SUB_BLOCKDIM;
 #elif defined(__DAV_VEC__) && !defined(__DAV_CUBE__)
     blockType = BlockType::AIVEC;
+    dumpIdx = blockIdx * A6_MIX_SUB_BLOCKDIM;
 #else
     blockType = BlockType::AICORE;
 #endif
@@ -195,12 +198,15 @@ AICORE_FUNC_HEAD uint64_t CalcMemInfoOffset(__gm__ RecordGlobalHead *head, uint6
     uint64_t vecTargetBlockIdx = checkBlockId / C220_VEC_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM +
         checkBlockId % C220_VEC_SUB_BLOCKDIM;
     uint64_t cubeTargetBlockIdx = checkBlockId * C220_MIX_SUB_BLOCKDIM + C220_VEC_SUB_BLOCKDIM;
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    uint64_t vecTargetBlockIdx = static_cast<uint64_t>(checkBlockId) * A6_MIX_SUB_BLOCKDIM;
+    uint64_t cubeTargetBlockIdx = static_cast<uint64_t>(checkBlockId) * A6_MIX_SUB_BLOCKDIM + A6_VEC_SUB_BLOCKDIM;
 #endif
 
     uint64_t offset{};
     for (size_t i = 0; i < dumpIdx; ++i) {
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
         if (i == vecTargetBlockIdx || i == cubeTargetBlockIdx) {
 #else
         if (i == checkBlockId) {

@@ -675,7 +675,9 @@ AICORE_FUNC_HEAD void OnlineCheck::DumpErrorInfo(KernelErrorRecord &errorRecord,
 
 AICORE_FUNC_HEAD bool CheckRegIdxValid(int64_t regIdx)
 {
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    return (regIdx >= 0) && (regIdx < A6_MAXCORE_NUM);
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
     return (regIdx >= 0) && (regIdx < C310_A5_MAXCORE_NUM);
 #else
     return (regIdx >= 0) && (regIdx <= C220_A2_OR_A3_EVEN_DEVICE_VEC_PHYS_CORE_END_IDS);

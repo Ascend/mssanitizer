@@ -25,13 +25,13 @@ void PipelineReplayer::Init(KernelType kernelType, DeviceType deviceType, uint32
     deviceType_ = deviceType;
     blockDim_ = blockDim;
     uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType)
-        ? blockDim * C220_MIX_SUB_BLOCKDIM : blockDim;
+        ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
     eventContainer_.Init(totalBlockNum);
     compactMemoryRuns_ = compactMemoryRuns;
     lastWasMemoryRun_.assign(compactMemoryRuns ? totalBlockNum : 0U, 0U);
     // 跨 kernel 复用需要清空，否则上一 kernel 未配对的 SET_FLAG 会满足本 kernel 的 WAIT_FLAG，造成同步问题漏报。
     syncDB_.assign(totalBlockNum, {});
-    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType);
+    crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType, deviceType);
 
     getRlsBufMap_.clear();
     getBufCount_.clear();
@@ -193,7 +193,7 @@ ReturnType PipelineReplayer::ProcessBlockSyncEvent(const SanEvent& event)
 
     // 以记录里上报的 vec 子核数为准（__mix__(0,1)取1、__mix__(1,2)取2），
     // 否则全 AIV 阻塞的到齐数会算错，导致误报卡死。
-    if (fftsInfo.vecSubBlockDim >= 1U && fftsInfo.vecSubBlockDim <= C220_VEC_SUB_BLOCKDIM) {
+    if (fftsInfo.vecSubBlockDim >= 1U && fftsInfo.vecSubBlockDim <= GetVecSubBlockDim(deviceType_)) {
         crossCoreSyncInfoContainer_.SetVecSubBlockDim(fftsInfo.vecSubBlockDim);
     }
 

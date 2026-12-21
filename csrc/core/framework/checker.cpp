@@ -212,9 +212,10 @@ inline bool Checker::IsNeedFilterDbi(const SanitizerRecord &record, uint8_t tool
 inline bool IsTargetBlockIdx(DeviceType deviceType, int16_t checkBlockId, uint64_t blockIdx)
 {
     if (HasSubBlocks(deviceType)) {
-        uint64_t vecTargetBlockIdx = checkBlockId / C220_VEC_SUB_BLOCKDIM * C220_MIX_SUB_BLOCKDIM +
-            checkBlockId % C220_VEC_SUB_BLOCKDIM;
-        uint64_t cubeTargetBlockIdx = checkBlockId * C220_MIX_SUB_BLOCKDIM + C220_VEC_SUB_BLOCKDIM;
+        const uint8_t vecSub = GetVecSubBlockDim(deviceType);
+        const uint8_t mixSub = GetMixSubBlockDim(deviceType);
+        uint64_t vecTargetBlockIdx = checkBlockId / vecSub * mixSub + checkBlockId % vecSub;
+        uint64_t cubeTargetBlockIdx = checkBlockId * mixSub + vecSub;
         return blockIdx == vecTargetBlockIdx || blockIdx == cubeTargetBlockIdx;
     } else {
         return blockIdx == static_cast<uint64_t>(checkBlockId);
@@ -223,7 +224,7 @@ inline bool IsTargetBlockIdx(DeviceType deviceType, int16_t checkBlockId, uint64
 
 bool Checker::SupportSimt() const
 {
-    return this->deviceType_ > DeviceType::ASCEND_950_START && this->deviceType_ < DeviceType::ASCEND_950_END;
+    return IsAscend95(this->deviceType_) || IsAscend96(this->deviceType_);
 }
 
 bool Checker::IsTargetBlock(uint64_t blockIdx) const

@@ -1399,12 +1399,14 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
     event.eventInfo.memInfo.dataBits = BITS_EACH_BYTE;
 
     FixPipeReadFromL0CA5(movFpRecord, events, event);
-    if (movFpRecord.dualDstMode == 1 || movFpRecord.dualDstMode == 2) {
+    const uint8_t vecSub = GetVecSubBlockDim(
+        static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
+    if (vecSub > 1U && (movFpRecord.dualDstMode == 1 || movFpRecord.dualDstMode == 2)) {
         auto event0 = event;
         size_t before = events.size();
         FixPipeWriteToL1OrUB(movFpRecord, events, event0, MemType::UB);
         for (size_t i = before; i < events.size(); ++i) {
-            events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM;
+            events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * vecSub;
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
             events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
@@ -1412,16 +1414,23 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
         before = events.size();
         FixPipeWriteToL1OrUB(movFpRecord, events, event1, MemType::UB);
         for (size_t i = before; i < events.size(); ++i) {
-            events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM + 1;
+            events[i].eventInfo.memInfo.dstCoreId = event.loc.coreId * vecSub + 1;
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
             events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
     } else {
         size_t before = events.size();
-        FixPipeWriteToL1OrUB(movFpRecord, events, event, MemType::UB);
+        if (vecSub == 1U && movFpRecord.dualDstMode != 0U) {
+            // A6 原生 1:1 无双 AIV 拆分，清除 dualDstMode 避免 ApplyDualDstMode 将单条 UB 写范围减半
+            MovFpRecord singleMovFpRecord = movFpRecord;
+            singleMovFpRecord.dualDstMode = 0U;
+            FixPipeWriteToL1OrUB(singleMovFpRecord, events, event, MemType::UB);
+        } else {
+            FixPipeWriteToL1OrUB(movFpRecord, events, event, MemType::UB);
+        }
         for (size_t i = before; i < events.size(); ++i) {
             events[i].eventInfo.memInfo.dstCoreId =
-                event.loc.coreId * C220_VEC_SUB_BLOCKDIM + movFpRecord.subVecBlockId;
+                vecSub == 1U ? event.loc.coreId : (event.loc.coreId * vecSub + movFpRecord.subVecBlockId);
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
             events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
@@ -3316,7 +3325,8 @@ static void ParseRecordSyncAllStub(const KernelRecord &record, std::vector<SanEv
     constexpr uint8_t virtualFlagId = 31;
     event.eventInfo.fftsSyncInfo.flagId = virtualFlagId;
     event.eventInfo.fftsSyncInfo.mode = 0;
-    event.eventInfo.fftsSyncInfo.vecSubBlockDim = 2;
+    event.eventInfo.fftsSyncInfo.vecSubBlockDim =
+        GetVecSubBlockDim(static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
     events.emplace_back(event);
 
     event.eventInfo.fftsSyncInfo.opType = SyncType::WAIT_FLAG_DEV;
@@ -3926,7 +3936,9 @@ static void AddMemEventForMovL1Ub(std::vector<SanEvent> &events, const KernelRec
     memInfo.repeatStride = movL1UbRecord.lenBurst + movL1UbRecord.dstGap;
     // 只有 L1_TO_UB（AIC->AIV）的方向才存在dst的subBlock
     if (recordMemType == RecordType::MOV_L1_TO_UB && record.blockType == BlockType::AICUBE) {
-        memInfo.dstCoreId = event.loc.coreId * C220_VEC_SUB_BLOCKDIM + movL1UbRecord.ubDestId;
+        const uint8_t vecSub = GetVecSubBlockDim(
+            static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
+        memInfo.dstCoreId = vecSub == 1U ? event.loc.coreId : (event.loc.coreId * vecSub + movL1UbRecord.ubDestId);
         memInfo.dstBlockType = BlockType::AIVEC;
         memInfo.hasDstCoreId = true;
     }

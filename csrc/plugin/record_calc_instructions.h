@@ -668,11 +668,7 @@ AICORE_FUNC_HEAD void ParseUnaryOpWithOffsetConf(uint64_t config, uint8_t &repea
 AICORE_FUNC_HEAD bool IsParseElementSuccess(uint64_t secondAddr, uint64_t firstAddr, const AccessType& accessType,
                                              Recorder& recorder, ElementRecord& element)
 {
-#if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__)
-    uint64_t ubSize = 0x30000ULL;
-#else
-    uint64_t ubSize = 0x40000ULL;
-#endif
+    constexpr uint64_t ubSize = DEVICE_UB_SIZE;
     if (secondAddr < ubSize) {
         element.accessType = accessType;
         element.addr = firstAddr;

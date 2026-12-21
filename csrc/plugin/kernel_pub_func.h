@@ -98,9 +98,9 @@ AICORE_FUNC_HEAD uint64_t GetIntFromConf(uint64_t config)
 AICORE_FUNC_HEAD uint16_t GetThreadIdX()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && \
-    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
-    defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__) && defined(SIMT_MODE)
+    return static_cast<uint16_t>(threadIdx.x);
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
     return __cce_simt_get_TID_X();
 #endif // AICORE
 #endif // SIMT_MODE
@@ -110,9 +110,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdX()
 AICORE_FUNC_HEAD uint16_t GetThreadIdY()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && \
-    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
-    defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__) && defined(SIMT_MODE)
+    return static_cast<uint16_t>(threadIdx.y);
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
     return __cce_simt_get_TID_Y();
 #endif // AICORE
 #endif // SIMT_MODE
@@ -122,9 +122,9 @@ AICORE_FUNC_HEAD uint16_t GetThreadIdY()
 AICORE_FUNC_HEAD uint16_t GetThreadIdZ()
 {
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
-#if defined(__NPU_ARCH__) && \
-    (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || (__NPU_ARCH__ == 9201 && defined(SIMT_MODE))) && \
-    defined(__DAV_VEC__)
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__) && defined(SIMT_MODE)
+    return static_cast<uint16_t>(threadIdx.z);
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(__DAV_VEC__)
     return __cce_simt_get_TID_Z();
 #endif // AICORE
 #endif // SIMT_MODE

@@ -39,12 +39,12 @@ function(compile_cce_object CCE_AICORE_ARCH SANITIZER_STUB_OBJECT SANITIZER_STUB
   else()
     set(_SIMT_EXTRA_FLAG "")
     if(${CCE_AICORE_ARCH} MATCHES "920r1")
-      # 探测当前 bisheng 工具链是否在 dav-920r1 上支持 SIMT builtin（如 __cce_simt_get_TID_*），
-      # 兼容旧版 CANN（如 9.1.0-beta.3）未开放 920r1 SIMT target feature 的场景。
+      # 探测当前 bisheng 工具链是否在 dav-920r1 上支持 SIMT builtin（threadIdx / __cce_simt_get_TID），
+      # 兼容旧版 CANN（如 9.1.0-beta.3）未开放 920r1 SIMT target feature 的场景，同时兼容新旧 920r1 CANN。
       set(_SIMT_PROBE_SRC "${CMAKE_CURRENT_BINARY_DIR}/simt_probe_${CCE_AICORE_ARCH}.cpp")
       set(_SIMT_PROBE_OBJ "${CMAKE_CURRENT_BINARY_DIR}/simt_probe_${CCE_AICORE_ARCH}.o")
       file(WRITE "${_SIMT_PROBE_SRC}"
-        "__simt_callee__ __aicore__ int _probe_tid() { return __cce_simt_get_TID_X() + __cce_simt_get_TID_Y() + __cce_simt_get_TID_Z(); }\n")
+        "__simt_callee__ __aicore__ int _probe_tid() { return static_cast<int>(threadIdx.x + threadIdx.y + threadIdx.z) + __cce_simt_get_TID(); }\n")
       execute_process(
         COMMAND ${BISHENG_COMPILER} -xcce -std=c++17 -O2 --cce-aicore-only --cce-aicore-arch=${CCE_AICORE_ARCH}
                 -c "${_SIMT_PROBE_SRC}" -o "${_SIMT_PROBE_OBJ}"
@@ -54,6 +54,9 @@ function(compile_cce_object CCE_AICORE_ARCH SANITIZER_STUB_OBJECT SANITIZER_STUB
       file(REMOVE "${_SIMT_PROBE_SRC}" "${_SIMT_PROBE_OBJ}")
       if(_SIMT_PROBE_RC EQUAL 0)
         set(_SIMT_EXTRA_FLAG "-DENABLE_DAV_920R1_SIMT")
+        message(STATUS "Sanitizer SIMT probe (${CCE_AICORE_ARCH}): enabled")
+      else()
+        message(STATUS "Sanitizer SIMT probe (${CCE_AICORE_ARCH}): disabled (bisheng probe rc=${_SIMT_PROBE_RC})")
       endif()
     endif()
     set(SANITIZER_COMPILE_FLAGS

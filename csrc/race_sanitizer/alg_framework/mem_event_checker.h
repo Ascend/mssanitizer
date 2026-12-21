@@ -47,9 +47,9 @@ inline uint32_t GetPipeIdxByMemEvent(const MemEvent &event, KernelType kernelTyp
     return (blockIdx * static_cast<uint16_t>(PipeType::SIZE)) + static_cast<uint16_t>(event.pipe);
 }
 
-inline uint32_t GetExpandPipeIdx(MemEvent const &event, uint32_t blockNum)
+inline uint32_t GetExpandPipeIdx(MemEvent const &event, uint32_t blockNum, DeviceType deviceType = DeviceType::INVALID)
 {
-    uint32_t blockIdx = GetEventExpandBlockIndexByLoc(event.loc);
+    uint32_t blockIdx = GetEventExpandBlockIndexByLoc(event.loc, deviceType);
     return event.loc.deviceIdx * blockNum * static_cast<uint32_t>(PipeType::SIZE) +
         blockIdx * static_cast<uint32_t>(PipeType::SIZE) + static_cast<uint32_t>(event.pipe);
 }
@@ -82,7 +82,7 @@ public:
     // 预分配事件容量：调用方在回放前已知事件数上限时使用，避免逐条 push_back 反复扩容。
     void ReserveEvents(std::size_t count) { events_.reserve(count); }
     void Init(KernelType kernelType, DeviceType deviceType, RaceCheckType checkType);
-    void Init(uint32_t blockNum);
+    void Init(uint32_t blockNum, DeviceType deviceType = DeviceType::INVALID);
     void SetVecSubBlockDim(uint8_t vecSubBlockDim) { vecSubBlockDim_ = vecSubBlockDim; }
     std::shared_ptr<std::vector<RaceDispInfo>> GetResult() const;
     // 测试接口

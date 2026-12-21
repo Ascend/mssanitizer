@@ -74,6 +74,7 @@ private:
 
     bool isFinished_{};
     uint32_t totalBlockNum_{};
+    DeviceType deviceType_{DeviceType::INVALID};
 
     EventContainer eventContainer_;
     MemEventChecker memChecker_;
