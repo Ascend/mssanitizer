@@ -45,7 +45,7 @@ MindStudio Sanitizer (an exception check tool, msSanitizer) is a tool based on A
 | --log-file | Exports the report to a file.| `--log-file=result.log` |
 | --kernel-name | Checks only the operator with the specified name (fuzzy match supported).| `--kernel-name="add"` |
 | --block-id | Checks only the specified block (single-block debugging mode).| `--block-id=0` |
-| --full-backtrace=yes | Shows the complete call stack of the AscendC API.| `--full-backtrace=yes` |
+| --full-backtrace=yes | Shows the complete call stack of the Ascend C API.| `--full-backtrace=yes` |
 
 > [!NOTE]
 >
@@ -367,7 +367,7 @@ When you enable `--trace-non-default-spr-reg=vector` on the CLI, the tool traces
 
 ##### 6.1.3.10 GM Memory Safe Area Out-of-Bounds Write
 
-When you develop a custom operator that uses the AICPU tiling downshift function, out-of-bounds write behavior may occur in the tiling function. When the check tool launches the operator, it determines whether an out-of-bounds write occurs by checking the buffer content, and reports an error (`ERROR`) if an out-of-bounds exception occurs. Currently, the error message displays the memory address and the out-of-bounds length.
+When you develop a custom operator that uses the AI CPU tiling downshift function, out-of-bounds write behavior may occur in the tiling function. When the check tool launches the operator, it determines whether an out-of-bounds write occurs by checking the buffer content, and reports an error (`ERROR`) if an out-of-bounds exception occurs. Currently, the error message displays the memory address and the out-of-bounds length.
 
 ```text
 ====== ERROR: illegal write of size 16 byte(s)
@@ -664,7 +664,7 @@ The configuration of each part is described as follows:
 | --block-id | Enables the single-block check function or not.| The value is an integer ranging from 0 to 200.<br>Cannot be enabled at the same time as uninitialization check.<br>Disabled:<br>Memory check, uninitialization check, and synchronization check: all blocks are checked by default.<br>Race check: By default, inter-core check covers all blocks, while intra-core check covers race within and between the pipelines of block 0.<br>Enabled:<br>Memory check and synchronization check: Specified blocks are checked.<br>Race check: Inter-core check is not performed. The race within and between the pipelines of a specified block is checked.| No|
 | --cache-size | Specifies the GM size of a single block.| The value is an integer ranging from 1 to 8192, in MB.<br>The default value for a single block is 100 MB, indicating that a single block can be allocated with 100 MB of memory.<br>Note:<br>When single-block check is enabled, the maximum value of `--cache-size` is 8192 MB. If single-block check is disabled, the maximum value of `--cache-size` is (24 × 1024/Number of blocks).<br>If the value of `--cache-size` does not meet the requirements, the exception check tool will print a message prompting you to reset the value of `--cache-size`. For details, see the description of the msSanitizer tool prompting that `--cache-size` is abnormal in the MindStudio Sanitizer FAQs.| No|
 | --kernel-name | Specifies the name of the operator to be checked.| Partial strings within operator names can be used for fuzzy matching. If this option is not specified, the system checks all operators scheduled during the execution of the program by default.<br>For example, to check operators named `abcd` and `bcd` at the same time, you can set `--kernel-name="bc"`. The system will automatically identify and check all operators containing the string "bc".| No|
-| --full-backtrace | Displays the call stack backtrace within the AscendC API.| `yes`: Displays the complete call stack backtrace.<br>`no` (default): Does not display the call stack of the AscendC API.| No|
+| --full-backtrace | Displays the call stack backtrace within the Ascend C API.| `yes`: Displays the complete call stack backtrace.<br>`no` (default): Does not display the call stack of the Ascend C API.| No|
 | --demangle | Sets the demangle mode for displaying function names in the output.| `full` (default): Displays the complete demangled function name.<br>`simple`: Displays only the function name, excluding the return value and parameter list.<br>`no`: Displays the function name that is not demangled.| No|
 | --padding | Specifies the length of the GM memory safe area.| The value is an integer ranging from 32 to 1024, in bytes.<br>Defaults to 32.| No|
 | --error-exitcode | Specifies the exit code of msSanitizer when the operator program returns success and the tool detects an error-type exception.| The value is an integer, truncated to the lower 8 bits (only the lower 8 bits of a process exit code are valid).<br>Defaults to 0, indicating that the tool exit code is not changed.<br>Note:<br>This option takes effect only for error-type exceptions (those whose reports start with ERROR) and not for warning-type exceptions.<br>If the operator program itself returns a non-zero value, the tool exit code is the same as that of the operator program, and this option does not take effect.| No|
