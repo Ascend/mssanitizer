@@ -16,7 +16,9 @@
 
 
 #include "command.h"
+#include <cctype>
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <functional>
 #include <memory>
@@ -34,6 +36,7 @@
 #include "utility/log.h"
 #include "utility/path.h"
 #include "utility/elf_loader.h"
+#include "utility/macros.h"
 #include "utility/file_system.h"
 #include "checker.h"
 #include "config.h"
@@ -54,6 +57,73 @@
 namespace Sanitizer {
 SharedMemInfoMpType Command::sharedMemInfoMp{};
 thread_local ShareeMemMpType Command::shareeMemInfoMp{};
+
+void StubRevisionWarnings::Warn(const std::string &warning)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (warnings_.count(warning) != 0) {
+        return;
+    }
+    constexpr std::size_t maxCachedWarnings = 64;
+    if (warnings_.size() >= maxCachedWarnings) {
+        if (!limitReached_) {
+            limitReached_ = true;
+            const std::string notice = "Too many distinct sanitizer stub version warnings; further warnings omitted.";
+            std::cout << "[mssanitizer] WARNING: " << notice << std::endl;
+            SAN_WARN_LOG("%s", notice.c_str());
+        }
+        return;
+    }
+    warnings_.insert(warning);
+    std::cout << "[mssanitizer] WARNING: " << warning << std::endl;
+    SAN_WARN_LOG("%s", warning.c_str());
+}
+
+void CheckStubRevision(const Elf &elf, StubRevisionWarnings &warnings)
+{
+    const std::string prefix = MSSANITIZER_STUB_REVISION_PREFIX;
+    const std::string revision = STRING(__MSSANITIZER_COMMIT_REVISION__);
+    bool hasRevision = false;
+    constexpr std::size_t maxMismatchesPerElf = 3;
+    std::size_t mismatchedCount = 0;
+    for (const auto &section : elf.GetSectionHeaders()) {
+        if (section.first.compare(0, prefix.size(), prefix) != 0) {
+            continue;
+        }
+        hasRevision = true;
+        if (section.first.compare(prefix.size(), std::string::npos, revision) == 0) {
+            continue;
+        }
+        ++mismatchedCount;
+        if (mismatchedCount > maxMismatchesPerElf) {
+            continue;
+        }
+        constexpr size_t maxLoggedRevisionLength = 64;
+        std::string stubRevision = section.first.substr(prefix.size(), maxLoggedRevisionLength);
+        for (char &ch : stubRevision) {
+            const unsigned char uc = static_cast<unsigned char>(ch);
+            if (!std::isalnum(uc) && ch != '.' && ch != '_' && ch != '-') {
+                ch = '?';
+            }
+        }
+        if (section.first.size() - prefix.size() > maxLoggedRevisionLength) {
+            stubRevision += "...";
+        }
+        std::string warning = "Sanitizer stub version mismatch: operator stub " + stubRevision +
+            ", tool " + revision + ". Detection results may be inaccurate. Recompile the operator with this tool's stubs.";
+        warnings.Warn(warning);
+    }
+    if (mismatchedCount > maxMismatchesPerElf) {
+        std::string summary = "Additional " + std::to_string(mismatchedCount - maxMismatchesPerElf) +
+            " mismatched sanitizer stub version section(s) omitted (total " + std::to_string(mismatchedCount) + ").";
+        warnings.Warn(summary);
+    }
+    if (!hasRevision && elf.GetSectionHeaders().count(".init_array_sanitizer_file_mapping") != 0) {
+        std::string warning = "Sanitizer stub version is unavailable; compatibility with tool " + revision +
+            " cannot be verified. Recompile the operator with this tool's stubs.";
+        warnings.Warn(warning);
+    }
+}
 }
 namespace {
 using namespace Sanitizer;
@@ -428,7 +498,8 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
     checker.Do(std::move(records));
 }
 
-inline void HandleKernelBinary(Packet::BinaryPayload const &payload, BinaryBuffer::Ptr buffer)
+inline void HandleKernelBinary(Packet::BinaryPayload const &payload, BinaryBuffer::Ptr buffer,
+    StubRevisionWarnings &warnings)
 {
     // fd 路径下 buffer 已由 Packet 持有（mmap zero-copy）；字节流路径下退化为整块构造
     if (buffer == nullptr) {
@@ -449,6 +520,7 @@ inline void HandleKernelBinary(Packet::BinaryPayload const &payload, BinaryBuffe
     }
 
     Sanitizer::Elf elf = loader.Load();
+    CheckStubRevision(elf, warnings);
     std::vector<char> fileMapping = elf.ReadRawData(".init_array_sanitizer_file_mapping");
     if (fileMapping.empty()) {
         SAN_INFO_LOG("Section .init_array_sanitizer_file_mapping is empty");
@@ -516,8 +588,9 @@ ProgramStatus Command::Exec(const ParamList &execParams) {
     KernelManager::Instance().SetDemangleMode(config_.demangleMode);
 
     // 原业务分发逻辑仍使用原连接的 Checker；仅改为由同 PID 的排序线程调用。
+    StubRevisionWarnings stubRevisionWarnings;
     OrderedPacketScheduler scheduler(
-        [&threadManager, this](OrderedPacketScheduler::Job &job) {
+        [&threadManager, &stubRevisionWarnings, this](OrderedPacketScheduler::Job &job) {
             // 取出 Job 的 Host PID、原连接 Checker、业务包和回复通道；完整上下文已由 Execute 恢复
             RuntimeContext::Instance().pid_ = job.pid;
             Checker &checker = *job.checker;
@@ -571,7 +644,7 @@ ProgramStatus Command::Exec(const ParamList &execParams) {
                 HandleGMAddrOutOfBoundRecord(checker, packet.GetPayload().gmAddrOutOfBoundRecord);
                 break;
             case PacketType::KERNEL_BINARY:
-                HandleKernelBinary(packet.GetPayload().binary, packet.GetBinaryBuffer());
+                HandleKernelBinary(packet.GetPayload().binary, packet.GetBinaryBuffer(), stubRevisionWarnings);
                 break;
             case PacketType::LOG_STRING:
                 HandleLogString(packet.GetPayload().binary);

@@ -23,4 +23,8 @@
 #define CONCAT_IMPL(x, y) x##y
 #define MACRO_CONCAT(x, y) CONCAT_IMPL(x, y)
 
+#define STRING_IMPL(x) #x
+#define STRING(x) STRING_IMPL(x)
+#define MSSANITIZER_STUB_REVISION_PREFIX ".mssanitizer."
+
 #endif // __CORE_FRAMEWORK_UTILITY_MACROS_H__

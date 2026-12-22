@@ -20,6 +20,15 @@
 #include "core/framework/utility/macros.h"
 #include "ccec_defines.h"
 
+#if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1 && !defined(BUILD_DYNAMIC_PROBE)
+static const unsigned long long mssanitizerRevision
+    __attribute__((used, section(MSSANITIZER_STUB_REVISION_PREFIX STRING(__MSSANITIZER_COMMIT_REVISION__))))
+#if __has_attribute(retain)
+    __attribute__((retain))
+#endif
+    = 0;
+#endif
+
 #if !(defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1)
 #include "plugin/clang_interface.h"
 #endif

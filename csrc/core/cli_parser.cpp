@@ -35,6 +35,7 @@
 #include "core/framework/config.h"
 #include "core/framework/error_exitcode.h"
 #include "core/framework/utility/file_system.h"
+#include "core/framework/utility/macros.h"
 #include "core/framework/utility/path.h"
 #include "core/framework/utility/ustring.h"
 #include "framework/command.h"
@@ -806,7 +807,7 @@ void ShowVersion()
 {
     std::string const injectionRevision = GetFuncInjectionRevision();
     std::cout
-        << "mssanitizer " << __PACKAGE_VERSION__ << " (" << __MSSANITIZER_COMMIT_REVISION__ << ")\n"
+        << "mssanitizer " << __PACKAGE_VERSION__ << " (" << STRING(__MSSANITIZER_COMMIT_REVISION__) << ")\n"
         << "Copyright (C) 2026 Huawei Technologies Co., Ltd.\n"
         << "License: Mulan PSL v2.\n\n"
         << "Build Info:\n"

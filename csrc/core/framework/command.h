@@ -21,6 +21,8 @@
 #include <map>
 #include <vector>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include "config.h"
@@ -68,6 +70,18 @@ void HandleIpcMemRecord(Sanitizer::Checker &checker, Sanitizer::IPCMemRecord con
     Sanitizer::ThreadManager &threadManager, Process::MsgRspFunc &msgRspFunc);
 
 bool DetectDumpProject(Command &cmd, const std::string &dumpPath);
+class StubRevisionWarnings {
+public:
+    void Warn(const std::string &warning);
+
+private:
+    std::mutex mutex_;
+    std::set<std::string> warnings_;
+    bool limitReached_{false};
+};
+
+class Elf;
+void CheckStubRevision(const Elf &elf, StubRevisionWarnings &warnings);
 } // namespace Sanitizer
 
 

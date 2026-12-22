@@ -35,7 +35,24 @@ find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
   WORKING_DIRECTORY ${ROOT_DIR}
   OUTPUT_VARIABLE MSSANITIZER_COMMIT_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE)
-add_definitions(-D__MSSANITIZER_COMMIT_REVISION__="${MSSANITIZER_COMMIT_REVISION}")
+# Keep the configured revision in sync with branch, detached HEAD and packed ref updates.
+execute_process(COMMAND "${GIT_EXECUTABLE}" symbolic-ref --quiet HEAD
+  WORKING_DIRECTORY "${ROOT_DIR}"
+  OUTPUT_VARIABLE MSSANITIZER_REVISION_REF OUTPUT_STRIP_TRAILING_WHITESPACE)
+foreach(revision_file HEAD ${MSSANITIZER_REVISION_REF} packed-refs)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${revision_file}"
+      WORKING_DIRECTORY "${ROOT_DIR}" RESULT_VARIABLE revision_path_status
+      OUTPUT_VARIABLE revision_path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(revision_path_status EQUAL 0)
+        get_filename_component(revision_path "${revision_path}" ABSOLUTE BASE_DIR "${ROOT_DIR}")
+        # A new loose ref can replace a packed ref. Track its existing parent until it appears.
+        while(NOT EXISTS "${revision_path}")
+            get_filename_component(revision_path "${revision_path}" DIRECTORY)
+        endwhile()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${revision_path}")
+    endif()
+endforeach()
+add_definitions(-D__MSSANITIZER_COMMIT_REVISION__=${MSSANITIZER_COMMIT_REVISION})
 
 # 记录配置时的 UTC 构建时间，供版本信息输出使用
 string(TIMESTAMP MSSANITIZER_BUILD_DATE "%Y-%m-%dT%H:%M:%SZ" UTC)
