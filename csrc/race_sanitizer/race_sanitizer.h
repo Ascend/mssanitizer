@@ -80,6 +80,7 @@ private:
     std::queue<std::pair<SanitizerRecord, std::vector<SanEvent>>> recordWindow_;
     std::deque<KernelRecord> aheadDccis_;
     std::deque<KernelRecord> afterDccis_;
+    bool recordIncomplete_{false};
 };
 }
 #endif

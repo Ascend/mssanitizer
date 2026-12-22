@@ -228,6 +228,38 @@ TEST(RaceSanitizer, race_sanitizer_can_detect_aiv_pipe_race_events_expect_succes
     ASSERT_EQ((*alg.raceAlgs_[2]->GetResult()).size(), 2);
 }
 
+TEST(RaceSanitizer, incomplete_kernel_finish_disables_race_detection)
+{
+    DeviceInfoSummary deviceInfoSummary{};
+    deviceInfoSummary.device = DeviceType::ASCEND_910B1;
+    KernelSummary kernelSummary{};
+    kernelSummary.blockDim = 2;
+    kernelSummary.kernelType = KernelType::AIVEC;
+    RaceSanitizer alg;
+    alg.SetDeviceInfo(deviceInfoSummary, Config{});
+    alg.SetKernelInfo(kernelSummary);
+    std::string msg;
+    alg.RegisterNotifyFunc([&msg](LogLv const&, SanitizerBase::MSG_GEN &&gen) { msg += gen().message; });
+    SanitizerRecord record{};
+    g_fillUnaryOpRecord(record, 0x100, 1, 32, 0, ~0ULL, MaskMode::MASK_NORM);
+    record.payload.kernelRecord.serialNo = 1;
+    std::vector<SanEvent> events;
+    RecordPreProcess::GetInstance().Process(record, events);
+    BinaryOpRecord binaryOpRecord{};
+    g_createBinaryOpRecord(binaryOpRecord);
+    record.payload.kernelRecord.recordType = RecordType::BINARY_OP;
+    record.payload.kernelRecord.payload.binaryOpRecord = binaryOpRecord;
+    record.payload.kernelRecord.serialNo = 2;
+    RecordPreProcess::GetInstance().Process(record, events);
+    record.payload.kernelRecord.recordType = RecordType::KERNEL_FINISH;
+    RecordPreProcess::GetInstance().Process(record, events);
+    ASSERT_FALSE(events.empty());
+    events.back().eventInfo.sanitizerControlInfo.recordIncomplete = true;
+    alg.Do(record, events);
+    EXPECT_TRUE(alg.recordIncomplete_);
+    EXPECT_TRUE(msg.empty());
+}
+
 TEST(RaceSanitizer, race_sanitizer_with_default_check_and_ffts_set_wait_can_detect_target_event)
 {
     DeviceInfoSummary deviceInfoSummary {};

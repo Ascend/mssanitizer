@@ -31,6 +31,7 @@
 #undef private
 
 #include "command.h"
+#include "core/framework/config_manager.h"
 #include "core/framework/device_manager.h"
 #include "record_defs.h"
 #include "protocol.h"
@@ -91,6 +92,11 @@ public:
 Path TestCommand::launcherPath_{""};
 
 namespace {
+struct RestoreConfig {
+    Config saved{ConfigManager::Instance().Get()};
+    ~RestoreConfig() { ConfigManager::Instance().Set(saved); }
+};
+
 // Keep diagnostic output and internal SAN_* logs local to this invocation.
 class ScopedCommandLogCapture {
 public:
@@ -792,7 +798,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.sendall(payload.read())
     connection.shutdown(socket.SHUT_WR)
 )";
-    Config config{.defaultCheck = true, .memCheck = true};
+    RestoreConfig restoreConfig;
+    Config config{.defaultCheck = true, .memCheck = true, .raceCheck = true, .checkCrossNpuRaces = true};
     Command command(config, false, LogLv::INFO, "");
     ProgramStatus status = command.Exec({"/usr/bin/python3", "-c", client, payloadPath});
     ASSERT_FALSE(status.launchError);
@@ -800,11 +807,12 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
     ASSERT_EQ(status.exitCode, 0);
 
     const std::string output = capture.Read();
-    EXPECT_NE(output.find("Start memcheck sanitizer on kernel unknown"), std::string::npos);
+    EXPECT_NE(output.find("sanitizer on kernel unknown"), std::string::npos);
     EXPECT_NE(output.find("Start memcheck sanitizer on kernel \"add(int, int)\""), std::string::npos);
-    EXPECT_NE(output.find("Start memcheck sanitizer on kernel plain_kernel_name"), std::string::npos);
+    EXPECT_NE(output.find("sanitizer on kernel plain_kernel_name"), std::string::npos);
     EXPECT_NE(output.find("ERROR: illegal write of size 16"), std::string::npos);
     EXPECT_NE(output.find("MemSize 1 is less than the required record protocol head size"), std::string::npos);
+    EXPECT_NE(output.find("Some kernels skipped due to incomplete records"), std::string::npos);
     EXPECT_NE(output.find("HOOK: " + marker), std::string::npos);
     auto &sharedSpans = DeviceManager::Instance().GetSharedMemorySpans(0).GetSpans();
     ASSERT_EQ(sharedSpans.size(), 1U);

@@ -4142,6 +4142,51 @@ TEST(AddressSanitizer, illegal_read_of_load_l1_2d_expect_reported_in_init_check)
     ASSERT_NE(msg.find("0x4000"), std::string::npos);
 }
 
+TEST(AddressSanitizer, disable_initcheck_suppresses_uninit_and_keeps_memcheck_errors)
+{
+    Config config{.memCheck = true, .initCheck = true};
+    std::string msg;
+    auto asan = CreateAsanWithConfig(config, msg);
+    ASSERT_NE(asan, nullptr);
+
+    AddErrorMsgToAsan(asan, MemErrorType::UNINITIALIZED_READ, AddressSpace::L1, SUPPRESSED_ADDR,
+                      RecordType::MOV_UB_TO_L1);
+    AddErrorMsgToAsan(asan, MemErrorType::ILLEGAL_ADDR_READ, AddressSpace::L1, KEPT_ADDR,
+                      RecordType::MOV_UB_TO_L1);
+    asan->DisableInitCheck();
+    EXPECT_FALSE(asan->IsInitCheckEnabled());
+    EXPECT_FALSE(asan->GetEffectiveConfig().initCheck);
+    EXPECT_TRUE(asan->GetEffectiveConfig().memCheck);
+
+    asan->ReportErrorMsg();
+    EXPECT_EQ(msg.find("0x3000"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("0x4000"), std::string::npos) << msg;
+
+    KernelSummary kernelInfo{};
+    kernelInfo.kernelType = KernelType::AIVEC;
+    kernelInfo.blockDim = 1;
+    EXPECT_FALSE(asan->SetKernelInfo(kernelInfo));
+    EXPECT_TRUE(asan->IsInitCheckEnabled());
+}
+
+TEST(AddressSanitizer, disabled_initcheck_skips_shadow_load_checks)
+{
+    Config config{};
+    config.initCheck = true;
+    std::string msg;
+    auto asan = CreateAsanWithConfig(config, msg);
+    ASSERT_NE(asan, nullptr);
+    asan->DisableInitCheck();
+
+    MemOpRecord loadRecord = CreateMemOpRecord(MemOpType::LOAD);
+    loadRecord.dstSpace = AddressSpace::PRIVATE;
+    loadRecord.dstAddr = 32;
+    loadRecord.memSize = 8;
+    auto loadAction = AsanActionFactory::CreateAsanAction(loadRecord);
+    ASSERT_TRUE(loadAction.IsValid());
+    EXPECT_TRUE(asan->ScopeDoAction(loadAction).empty());
+}
+
 TEST(AsanActionFactory, value_action_owns_record_and_dispatches_load_store)
 {
     const DeviceType device = DeviceType::ASCEND_910B1;

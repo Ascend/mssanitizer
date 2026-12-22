@@ -386,3 +386,64 @@ TEST(Recorder, simd_capacity_excludes_block_head_before_simt_region)
     EXPECT_EQ(block->recordWriteCount, 1U);
     EXPECT_TRUE(std::all_of(simt, simt + 256, [](uint8_t b) { return b == 0x5a; }));
 }
+
+// 单核检测时非目标核只分配1MB缓存：SIMD记录截断在边界内且recordCount继续累加
+TEST(Recorder, simd_capacity_non_target_block_uses_single_check_other_block_cache)
+{
+    const auto headSize = GetRecordHeadSize(0, 0);
+    constexpr uint64_t cacheSize = 2;
+    const uint64_t targetBlockSize = cacheSize * MB_TO_BYTES + headSize;
+    const uint64_t otherBlockSize = SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE * MB_TO_BYTES + headSize;
+    std::vector<uint8_t> memory(sizeof(RecordGlobalHead) + targetBlockSize + otherBlockSize + 256, 0);
+    auto *global = reinterpret_cast<RecordGlobalHead *>(memory.data());
+    global->supportSimt = true;
+    global->checkParms.cacheSize = cacheSize;
+    global->checkParms.checkBlockId = 0;
+    // 目标核的SIMT区边界大于非目标核1MB缓存，用于验证非目标核不会误用该边界
+    global->offsetInfo.simtErrorInfo.offset =
+        headSize + SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE * MB_TO_BYTES + 1024;
+    // 非目标核没有shadow区域，初始化时不能按目标核偏移访问
+    global->offsetInfo.shadowMemoryInfo.offset = memory.size();
+    global->offsetInfo.shadowMemoryInfo.size = MB_TO_BYTES;
+    std::fill_n(memory.data() + sizeof(RecordGlobalHead) + targetBlockSize + otherBlockSize, 256, 0x5a);
+
+    Recorder recorder(memory.data(), 1);
+    EXPECT_FALSE(recorder.isTargetDumpBlock_);
+    auto *block = reinterpret_cast<RecordBlockHead *>(recorder.memInfoSimdBlock_);
+    UnaryOpRecord record{};
+    constexpr uint64_t recordBytes = sizeof(RecordType) + sizeof(UnaryOpRecord);
+    const uint64_t limit = SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE * MB_TO_BYTES - CACHE_LINE_SIZE - recordBytes;
+    block->writeOffset = limit;
+    recorder.DumpSimdRecord<RecordType::UNARY_OP>(record);
+    EXPECT_EQ(block->recordWriteCount, 0U);
+    EXPECT_EQ(block->recordCount, 1U);
+    EXPECT_EQ(block->writeOffset, limit);
+    const uint8_t *guard = memory.data() + sizeof(RecordGlobalHead) + targetBlockSize + otherBlockSize;
+    EXPECT_TRUE(std::all_of(guard, guard + 256, [](uint8_t b) { return b == 0x5a; }));
+    block->recordCount = 0;
+    block->writeOffset = limit - 1;
+    recorder.DumpSimdRecord<RecordType::UNARY_OP>(record);
+    EXPECT_EQ(block->recordWriteCount, 1U);
+    EXPECT_TRUE(std::all_of(guard, guard + 256, [](uint8_t b) { return b == 0x5a; }));
+}
+
+// 测试subblock架构下目标核dumpIdx映射（C220/A5 2:1 与 A6 1:1）
+TEST(Recorder, target_dump_block_idx_mix_mapping)
+{
+    EXPECT_TRUE(IsTargetDumpBlockIdx(CHECK_ALL_BLOCK, 99U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(0, 0U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(0, 2U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_FALSE(IsTargetDumpBlockIdx(0, 1U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(1, 1U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(1, 5U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_FALSE(IsTargetDumpBlockIdx(1, 0U, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(0, 0U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(0, 1U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_FALSE(IsTargetDumpBlockIdx(0, 2U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(1, 2U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(1, 3U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_FALSE(IsTargetDumpBlockIdx(1, 1U, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(2, 2U, 0U, 0U));
+    EXPECT_FALSE(IsTargetDumpBlockIdx(2, 1U, 0U, 0U));
+    EXPECT_TRUE(IsTargetDumpBlockIdx(CHECK_ALL_BLOCK, 7U, 0U, 0U));
+}

@@ -702,10 +702,11 @@ auto g_fillMstxCrossCoreFlagRecord = [](SanitizerRecord &record, uint32_t coreId
     }
 };
 
-void PushKernelFinish(std::vector<SanEvent> &events) {
+void PushKernelFinish(std::vector<SanEvent> &events, bool recordIncomplete = false) {
     SanEvent e{};
     e.type = EventType::SANITIZER_CONTROL_EVENT;
     e.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+    e.eventInfo.sanitizerControlInfo.recordIncomplete = recordIncomplete;
     events.emplace_back(e);
 }
 
@@ -831,6 +832,63 @@ TEST(SyncSanitizer, stuck_mstx_cross_core_wait_with_unspecified_peer_core_withou
 
     ASSERT_FALSE(syncSan.stuckEvents_.empty());
     ASSERT_TRUE(msg.find("kernel locked up") != std::string::npos);
+}
+
+// 记录截断时抑制卡死/配对/冗余结论，完整记录时保持检出
+TEST(SyncSanitizer, record_incomplete_controls_stuck_pairing_and_redundancy_diagnostics) {
+    for (bool incomplete : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "incomplete=" << incomplete);
+        SyncSanitizer syncSan{};
+        std::string msg{};
+        InitSyncSanForStuckTest(syncSan, msg, 2U);
+        syncSan.checkBlockId_ = 0;
+
+        SanitizerRecord record{};
+        std::vector<SanEvent> events;
+        // 重复 set 触发冗余与未配对检查，缺失配对 set 的 wait 触发卡死回放
+        g_fillSyncRecord(record, 0U, RecordType::SET_FLAG, PipeType::PIPE_V, PipeType::PIPE_MTE1, EventID::EVENT_ID0);
+        RecordPreProcess::GetInstance().Process(record, events);
+        g_fillSyncRecord(record, 0U, RecordType::SET_FLAG, PipeType::PIPE_V, PipeType::PIPE_MTE1, EventID::EVENT_ID0);
+        RecordPreProcess::GetInstance().Process(record, events);
+        g_fillSyncRecord(record, 0U, RecordType::WAIT_FLAG, PipeType::PIPE_MTE2, PipeType::PIPE_MTE3, EventID::EVENT_ID1);
+        RecordPreProcess::GetInstance().Process(record, events);
+        PushKernelFinish(events, incomplete);
+
+        syncSan.Do(record, events);
+
+        EXPECT_EQ(syncSan.recordIncomplete_, incomplete);
+        EXPECT_EQ(msg.find("kernel locked up") == std::string::npos, incomplete);
+        EXPECT_EQ(msg.find("Unpaired set_flag instructions detected") == std::string::npos, incomplete);
+        EXPECT_EQ(msg.find("Redundant set_flag instructions detected") == std::string::npos, incomplete);
+    }
+}
+
+// 记录截断时抑制 online sync_threads 上报，且切到下一个 kernel 时清理缓存
+TEST(SyncSanitizer, truncated_record_finish_suppresses_sync_threads_report_and_clears_on_next_kernel)
+{
+    SyncSanitizer syncSan{};
+    std::string msg{};
+    InitSyncSanForStuckTest(syncSan, msg, 2U);
+    KernelErrorDesc desc{};
+    desc.errorType = KernelErrorType::THREADS_ASYNC_IN_BLOCK;
+    desc.location.blockId = 0;
+    desc.payload.syncDesc.syncLocation.pc = 0x100;
+    KernelErrorRecord errRecord{};
+    errRecord.kernelErrorDesc = &desc;
+    errRecord.errorNum = 1;
+    syncSan.ParseOnlineError(errRecord, BlockType::AIVEC, 1);
+    ASSERT_EQ(syncSan.syncThreadsInfo_.size(), 1U);
+    SanitizerRecord record{};
+    std::vector<SanEvent> events;
+    PushKernelFinish(events, true);
+    syncSan.Do(record, events);
+    EXPECT_TRUE(syncSan.recordIncomplete_);
+    EXPECT_TRUE(msg.empty());
+    KernelSummary next{};
+    next.kernelType = KernelType::AIVEC;
+    next.blockDim = 1;
+    ASSERT_TRUE(syncSan.SetKernelInfo(next));
+    EXPECT_TRUE(syncSan.syncThreadsInfo_.empty());
 }
 
 // 覆盖 SetKernelInfo：AICPU 类型 / blockDim 超限 → false；正常 → true

@@ -34,6 +34,8 @@ struct KernelDecodeState {
     uint64_t totalBlockDim{};
     std::vector<std::vector<uint8_t>> dynamicMemorys;
     RecordType lastRecordType{RecordType::BLOCK_FINISH};
+    // 当前 kernel 是否存在记录截断或解析失败，供 kernel 级结论判断事件流是否完整
+    bool recordIncomplete{false};
 };
 
 class RuntimeContext {

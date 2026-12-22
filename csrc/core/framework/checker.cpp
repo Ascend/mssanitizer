@@ -96,6 +96,16 @@ bool IsSanitizerToolSupportDBI(DeviceType deviceType, SanitizerTool tool)
     return tool == SanitizerTool::MEMCHECK;
 }
 
+// 记录不完整时，可整条跳过消费者线程的工具。
+// 注意：initcheck 与 memcheck 共用 ToolType::MEMCHECK 消费者，不能在这里返回 true，
+// 否则会同时关闭 memcheck；initcheck 由 AddressSanitizer::DisableInitCheck() 单独关闭。
+bool IsConsumerDisabledByIncompleteRecord(uint8_t toolIdx, bool recordIncomplete)
+{
+    return recordIncomplete &&
+        (toolIdx == static_cast<uint8_t>(ToolType::RACECHECK) ||
+         toolIdx == static_cast<uint8_t>(ToolType::SYNCCHECK));
+}
+
 } // namespace [Dummy]
 
 namespace Sanitizer {
@@ -114,6 +124,24 @@ void RestoreParseContext(ParseContext const &ctx) {
     rc.kernelIdx_ = ctx.kernelIdx;
     rc.kernelNameDisplay = ctx.kernelNameDisplay;
     rc.rootTid_ = ctx.rootTid;
+}
+
+bool IsKernelFinishRecord(const SanitizerRecord &record) {
+    return record.version == RecordVersion::KERNEL_RECORD &&
+        record.payload.kernelRecord.recordType == RecordType::KERNEL_FINISH;
+}
+
+// 把 kernel 记录不完整状态附加到 KERNEL_FINISH 控制事件，供依赖完整事件流的工具判断结论是否可靠
+void MarkRecordIncompleteIfNeeded(const SanitizerRecord &record, bool recordIncomplete, std::vector<SanEvent> &events) {
+    if (!recordIncomplete || !IsKernelFinishRecord(record)) {
+        return;
+    }
+    for (auto &event : events) {
+        if (event.type == EventType::SANITIZER_CONTROL_EVENT &&
+            event.eventInfo.sanitizerControlInfo.type == SanitizerControlType::KERNEL_FINISH) {
+            event.eventInfo.sanitizerControlInfo.recordIncomplete = true;
+        }
+    }
 }
 } // namespace
 
@@ -493,21 +521,36 @@ void Checker::SetDetectionInfo(const LogLv &expectLv, std::ostream &detectionOst
     }
 }
 
+// 记录不完整时仅关闭 initcheck，保留 memcheck 继续检测。
+void Checker::DisableInitCheckOnIncompleteRecord(bool recordIncomplete)
+{
+    if (!recordIncomplete || !config_.initCheck) {
+        return;
+    }
+    const uint8_t memCheckIdx = static_cast<uint8_t>(ToolType::MEMCHECK);
+    if (sanitizerArr_[memCheckIdx] != nullptr) {
+        sanitizerArr_[memCheckIdx]->DisableInitCheck();
+    }
+}
+
 void Checker::ParseOnlineError(const SanitizerRecord &record)
 {
     const auto &kernelRecord = record.payload.kernelRecord;
+    const bool recordIncomplete = RuntimeContext::Instance().kernelDecodeState_->recordIncomplete;
     uint8_t memCheckIdx = static_cast<uint8_t>(ToolType::MEMCHECK);
     if (sanitizerArr_[memCheckIdx] != nullptr) {
         sanitizerArr_[memCheckIdx]->ParseOnlineError(kernelRecord.payload.kernelErrorRecord,
             kernelRecord.blockType, kernelRecord.serialNo);
     }
     uint8_t raceCheckIdx = static_cast<uint8_t>(ToolType::RACECHECK);
-    if (sanitizerArr_[raceCheckIdx] != nullptr) {
+    if (sanitizerArr_[raceCheckIdx] != nullptr &&
+        !IsConsumerDisabledByIncompleteRecord(raceCheckIdx, recordIncomplete)) {
         sanitizerArr_[raceCheckIdx]->ParseOnlineError(kernelRecord.payload.kernelErrorRecord,
             kernelRecord.blockType, kernelRecord.serialNo);
     }
     uint8_t syncCheckIdx = static_cast<uint8_t>(ToolType::SYNCCHECK);
-    if (sanitizerArr_[syncCheckIdx] != nullptr) {
+    if (sanitizerArr_[syncCheckIdx] != nullptr &&
+        !IsConsumerDisabledByIncompleteRecord(syncCheckIdx, recordIncomplete)) {
         sanitizerArr_[syncCheckIdx]->ParseOnlineError(kernelRecord.payload.kernelErrorRecord,
             kernelRecord.blockType, kernelRecord.serialNo);
     }
@@ -521,6 +564,8 @@ void Checker::Do(const SanitizerRecord &record)
 {
     std::lock_guard<std::mutex> lk(doMutex_);
     pipeline_.Drain();
+    const bool recordIncomplete = RuntimeContext::Instance().kernelDecodeState_->recordIncomplete;
+    DisableInitCheckOnIncompleteRecord(recordIncomplete);
     /// 解析在线检测的异常结果
     if (record.version == RecordVersion::KERNEL_RECORD &&
         record.payload.kernelRecord.recordType == RecordType::ONLINE_ERROR) {
@@ -529,15 +574,17 @@ void Checker::Do(const SanitizerRecord &record)
     }
     std::vector<SanEvent> events;
     RecordPreProcess::GetInstance().Process(record, events);
+    MarkRecordIncompleteIfNeeded(record, recordIncomplete, events);
     uint8_t activeToolNum = 0;
     for (uint8_t i = 0; i < TOOL_NUM; ++i) {
-        if (!IsNeedFilterDbi(record, i) && sanitizerArr_[i] != nullptr) {
+        if (!IsNeedFilterDbi(record, i) && sanitizerArr_[i] != nullptr &&
+            !IsConsumerDisabledByIncompleteRecord(i, recordIncomplete)) {
             ++activeToolNum;
         }
     }
     const bool canMoveEvent = (activeToolNum <= 1);
     for (uint8_t i = 0; i < TOOL_NUM; ++i) {
-        if (IsNeedFilterDbi(record, i)) {
+        if (IsNeedFilterDbi(record, i) || IsConsumerDisabledByIncompleteRecord(i, recordIncomplete)) {
             continue;
         }
         if (sanitizerArr_[i] != nullptr) {
@@ -593,6 +640,7 @@ void Checker::Do(std::vector<SanitizerRecord> records) {
     task.ctx.kernelIdx = ctx.kernelIdx_;
     task.ctx.kernelNameDisplay = ctx.kernelNameDisplay;
     task.ctx.rootTid = rootTid_;
+    task.ctx.recordIncomplete = ctx.kernelDecodeState_->recordIncomplete;
     pipeline_.Submit(std::move(task));
 
     if (endsWithKernelFinish) {
@@ -625,6 +673,7 @@ ParseOut Checker::ParseRecords(ParseTask &&task) {
         // 解析当前记录，复用临时缓冲区的容量。
         recordEvents.clear();
         RecordPreProcess::GetInstance().Process(record, recordEvents);
+        MarkRecordIncompleteIfNeeded(record, out.ctx.recordIncomplete, recordEvents);
         if (mask != INITCHECK_ALL_ADDRESS_SPACES) {
             // 单工具时在写入扁平缓冲区前过滤，避免缓存、复制和回放未选中的内存事件。
             recordEvents.erase(std::remove_if(recordEvents.begin(), recordEvents.end(),
@@ -657,11 +706,12 @@ void Checker::DispatchParsed(ParseOut &out) {
     auto &records = out.records;
     const bool isKernelFinish = !records.empty() && records.back().version == RecordVersion::KERNEL_RECORD &&
         records.back().payload.kernelRecord.recordType == RecordType::KERNEL_FINISH;
+    DisableInitCheckOnIncompleteRecord(out.ctx.recordIncomplete);
     // 整批事件只读共享；消费者仅在实际过滤事件时生成局部副本。
     const auto rawBatch = std::make_shared<const RawBatch>(
         RawBatch{std::move(out.records), std::move(out.eventOffsets), std::move(out.events)});
     for (uint8_t i = 0; i < TOOL_NUM; ++i) {
-        if (IsNeedFilterDbi(i)) {
+        if (IsNeedFilterDbi(i) || IsConsumerDisabledByIncompleteRecord(i, out.ctx.recordIncomplete)) {
             continue;
         }
         if (sanitizerArr_[i] != nullptr) {

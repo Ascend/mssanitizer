@@ -45,6 +45,8 @@ struct ParseContext {
     // 池线程通过该 rootTid 解析 ThreadSingleton（AlignChecker/FileMapping 等），
     // 保证与所属 Checker/client 线程使用同一实例
     std::thread::id rootTid{};
+    // 提交任务时快照 kernel 记录完整性，避免池线程延后解析时读到下一 kernel 的状态
+    bool recordIncomplete{false};
 };
 
 struct ParseTask {

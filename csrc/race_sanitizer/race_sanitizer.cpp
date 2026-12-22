@@ -58,6 +58,17 @@ bool IsCrossCoreSyncEvent(const Sanitizer::SanEvent &event) {
     const auto opType = event.eventInfo.mstxCrossInfo.opType;
     return opType == Sanitizer::SyncType::MSTX_SET_CROSS || opType == Sanitizer::SyncType::MSTX_WAIT_CROSS;
 }
+
+bool HasIncompleteKernelFinish(Sanitizer::EventRange events) {
+    for (const auto &event : events) {
+        if (event.type == Sanitizer::EventType::SANITIZER_CONTROL_EVENT &&
+            event.eventInfo.sanitizerControlInfo.type == Sanitizer::SanitizerControlType::KERNEL_FINISH &&
+            event.eventInfo.sanitizerControlInfo.recordIncomplete) {
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 namespace Sanitizer {
@@ -79,6 +90,13 @@ bool RaceSanitizer::SetDeviceInfo(DeviceInfoSummary const &deviceInfo, Config co
 
 bool RaceSanitizer::SetKernelInfo(KernelSummary const &kernelInfo)
 {
+    recordIncomplete_ = false;
+    recordWindow_ = {};
+    aheadDccis_.clear();
+    afterDccis_.clear();
+    if (simtErrors_ != nullptr) {
+        simtErrors_->clear();
+    }
     if (kernelInfo.kernelType == KernelType::AICPU) {
         return false;
     }
@@ -231,7 +249,7 @@ bool RaceSanitizer::CheckRecordBeforeProcess(const SanitizerRecord &record)
 }
 
 void RaceSanitizer::DoImpl(const SanitizerRecord &record, EventRange events) {
-    if (IsMstxRecordWithTensor(record)) {
+    if (recordIncomplete_ || IsMstxRecordWithTensor(record)) {
         return;
     }
 
@@ -283,6 +301,19 @@ void RaceSanitizer::Do(const SanitizerRecord &record, const std::vector<SanEvent
 
 void RaceSanitizer::DoEvents(const SanitizerRecord &record, EventRange events) {
     if (record.version == RecordVersion::MEMORY_RECORD) {
+        return;
+    }
+
+    if (HasIncompleteKernelFinish(events)) {
+        recordIncomplete_ = true;
+    }
+    if (recordIncomplete_) {
+        recordWindow_ = {};
+        aheadDccis_.clear();
+        afterDccis_.clear();
+        if (simtErrors_ != nullptr) {
+            simtErrors_->clear();
+        }
         return;
     }
 
@@ -408,6 +439,9 @@ void RaceSanitizer::ReportFlagIdWarnInfo(const std::vector<CrossCoreSyncWarnInfo
 
 void RaceSanitizer::ParseOnlineError(const KernelErrorRecord &record, BlockType blockType, uint64_t serialNo)
 {
+    if (recordIncomplete_) {
+        return;
+    }
     if (simtErrors_ == nullptr) {
         SAN_ERROR_LOG("simt errors is nullptr");
         return;

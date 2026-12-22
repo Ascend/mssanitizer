@@ -192,6 +192,7 @@ public:
     void ParseOnlineError(const KernelErrorRecord &, BlockType, uint64_t) override {}
     void RegisterNotifyFunc(const MSG_FUNC &) override {}
     void Exit() override {}
+    void DisableInitCheck() override { initCheckDisabled = true; }
 
     void Do(const SanitizerRecord &record, const std::vector<SanEvent> &events) override {
         records.push_back(record);
@@ -210,6 +211,7 @@ public:
     std::vector<std::vector<SanEvent>> consumedEvents;
     size_t checkRecordCount = 0;
     bool allowProcess = true;
+    bool initCheckDisabled = false;
     std::vector<const SanEvent *> rangePointers;
     std::vector<const SanitizerRecord *> recordPointers;
     std::function<void()> beforeRecord;
@@ -395,6 +397,28 @@ TEST(Checker, batch_parse_preserves_empty_and_multiple_event_boundaries) {
     EXPECT_EQ(parsed.eventOffsets.back(), parsed.events.size());
     EXPECT_EQ(parsed.events[0].serialNo, 17U);
     EXPECT_EQ(parsed.events.back().type, EventType::SANITIZER_CONTROL_EVENT);
+}
+
+TEST(Checker, parse_records_marks_kernel_finish_only_when_record_incomplete) {
+    Config config{};
+    Checker checker(config, false);
+    for (bool recordIncomplete : {false, true}) {
+        ParseTask task{};
+        task.ctx.deviceInfo.device = DeviceType::ASCEND_910B1;
+        task.ctx.kernelSummary.kernelType = KernelType::AIVEC;
+        task.ctx.rootTid = RuntimeContext::Instance().rootTid_;
+        task.ctx.recordIncomplete = recordIncomplete;
+        task.records = {
+            MakeScalarRecord(RecordType::STORE, BlockType::AIVEC, AddressSpace::UB, 17), MakeKernelFinishRecord()};
+
+        auto parsed = checker.ParseRecords(std::move(task));
+
+        ASSERT_EQ(parsed.events.size(), 2U);
+        EXPECT_EQ(parsed.events[0].type, EventType::MEM_EVENT);
+        EXPECT_EQ(parsed.events[1].type, EventType::SANITIZER_CONTROL_EVENT);
+        EXPECT_EQ(parsed.events[1].eventInfo.sanitizerControlInfo.type, SanitizerControlType::KERNEL_FINISH);
+        EXPECT_EQ(parsed.events[1].eventInfo.sanitizerControlInfo.recordIncomplete, recordIncomplete);
+    }
 }
 
 TEST(Checker, initcheck_selection_filters_flat_events_and_preserves_record_offsets_and_finish) {
@@ -1099,6 +1123,34 @@ std::shared_ptr<Checker> MakeRecordingChecker(const std::shared_ptr<RecordingSan
 
     SetCheckerContext(*checker, DeviceType::ASCEND_910B1, KernelType::AICUBE, 3);
     return checker;
+}
+
+TEST(Checker, incomplete_record_disables_race_sync_and_initcheck) {
+    for (int mode = 0; mode < 3; ++mode) {
+        const bool incomplete = mode != 0;
+        const bool batch = mode == 2;
+        SCOPED_TRACE(::testing::Message() << "incomplete=" << incomplete << ", batch=" << batch);
+        auto [memChecker, raceChecker, syncChecker] = MakeRecordingSanitizers();
+        auto registerChecker = std::make_shared<RecordingSanitizer>();
+        auto checker = MakeRecordingChecker(memChecker, raceChecker, syncChecker, registerChecker);
+        checker->config_.initCheck = true;
+        RuntimeContext::Instance().kernelDecodeState_->recordIncomplete = incomplete;
+        if (batch) {
+            checker->Do(std::vector<SanitizerRecord>{
+                MakeScalarRecord(RecordType::STORE, BlockType::AIVEC, AddressSpace::UB, 23),
+                MakeKernelFinishRecord()});
+        } else {
+            checker->Do(MakeScalarRecord(RecordType::STORE, BlockType::AIVEC, AddressSpace::UB, 23));
+            checker->Do(MakeKernelFinishRecord());
+        }
+        RuntimeContext::Instance().kernelDecodeState_->recordIncomplete = false;
+
+        EXPECT_EQ(memChecker->records.size(), 2U);
+        EXPECT_EQ(memChecker->initCheckDisabled, incomplete);
+        EXPECT_EQ(registerChecker->records.size(), 2U);
+        EXPECT_EQ(raceChecker->records.empty(), incomplete);
+        EXPECT_EQ(syncChecker->records.empty(), incomplete);
+    }
 }
 
 TEST(Checker, filters_only_mem_and_race_consumers_on_single_record) {

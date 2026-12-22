@@ -112,14 +112,20 @@ void SyncSanitizer::Init(KernelSummary const &kernelInfo)
     syncEvents_.clear();
     pipeRedundancyEvents_.clear();
     redundancyInfo_.clear();
+    syncThreadsInfo_.clear();
     stuckEvents_.clear();
     isFinished_ = false;
+    recordIncomplete_ = false;
 
     pipelineReplayer_.Init(kernelInfo.kernelType, deviceType_, kernelInfo.blockDim, true);
 
     // 注册卡死回调：当所有 pipe 均阻塞时，收集各队列首个未处理事件
     pipelineReplayer_.RegisterCallback([this](ReplayerCallbackType type, const SanEvent &event) {
         if (type == ReplayerCallbackType::ALL_DEVICE_STUCK) {
+            // 记录不完整时缺失的 set/notify 无法与真实死锁区分，不产出确定性卡死结论
+            if (recordIncomplete_) {
+                return;
+            }
             // 工具预处理时插入的同步事件不做判断
             if (event.type == EventType::SYNC_EVENT && event.eventInfo.syncInfo.isGenerated) {
                 return;
@@ -189,10 +195,16 @@ void SyncSanitizer::DoMatchCheck(SanEvent const &event)
 
 // 算子卡死检测
 void SyncSanitizer::DoStuckCheck(SanEvent const &event) {
+    if (event.type == EventType::SANITIZER_CONTROL_EVENT &&
+        event.eventInfo.sanitizerControlInfo.type == SanitizerControlType::KERNEL_FINISH &&
+        event.eventInfo.sanitizerControlInfo.recordIncomplete) {
+        // 必须在回放 KERNEL_FINISH 前更新，回调在回放过程中同步触发
+        recordIncomplete_ = true;
+    }
     pipelineReplayer_.Do(event);
 
     if (pipelineReplayer_.IsFinished()) {
-        if (!stuckEvents_.empty()) {
+        if (!recordIncomplete_ && !stuckEvents_.empty()) {
             SyncStuckDspInfo stuckInfo;
             stuckInfo.stuckEventList = stuckEvents_;
             ReportSyncStuckInfo(stuckInfo);
@@ -315,14 +327,16 @@ void SyncSanitizer::DoEvents(const SanitizerRecord &record, EventRange events) {
     }
 
     if (isFinished_) {
-        if (!syncEvents_.empty()) {
-            ReportUnpairedInfo();
-        }
-        if (!redundancyInfo_.empty()) {
-            ReportRedundancyInfo();
-        }
-        if (!syncThreadsInfo_.empty()) {
-            ReportSyncThreadsInfo();
+        if (!recordIncomplete_) {
+            if (!syncEvents_.empty()) {
+                ReportUnpairedInfo();
+            }
+            if (!redundancyInfo_.empty()) {
+                ReportRedundancyInfo();
+            }
+            if (!syncThreadsInfo_.empty()) {
+                ReportSyncThreadsInfo();
+            }
         }
     }
 }

@@ -29,6 +29,7 @@ class KernelBlock {
 public:
     static std::unique_ptr<KernelBlock> CreateKernelBlock(uint8_t const *memInfo, uint64_t memSize, uint32_t blockIdx);
     void PrintCacheSizeLog(uint64_t totalSize);
+    void PrintCacheSizeLogIfNeeded(bool isTargetBlock = true);
     bool NextSimd(KernelRecord &kernelRecord);
     void ParseSimtErrorRecord(std::vector<KernelRecord> &kernelRecords);
     bool ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords);
@@ -36,6 +37,7 @@ public:
     bool SupportSimt() const { return recordGlobalHead_.supportSimt; }
     uint64_t GetTotalBlockDim() const;
     uint64_t GetRecordNum() const { return simdRecordHead_.recordWriteCount; }
+    bool HasRecordLoss() const { return extendCacheSize_ != 0U; }
 
     static void ResetAll()
     {

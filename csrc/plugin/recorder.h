@@ -178,6 +178,33 @@ AICORE_FUNC_HEAD uint64_t CalcDumpBlockIdx(BlockType &blockType, uint64_t blockI
     return dumpIdx;
 }
 
+AICORE_FUNC_HEAD bool IsTargetDumpBlockIdx(int16_t checkBlockId, uint64_t dumpIdx,
+    uint8_t vecSubBlockDim, uint8_t mixSubBlockDim)
+{
+    if (checkBlockId == CHECK_ALL_BLOCK) {
+        return true;
+    }
+    if (vecSubBlockDim != 0U) {
+        uint64_t targetId = static_cast<uint64_t>(checkBlockId);
+        uint64_t vecTargetBlockIdx = targetId / vecSubBlockDim * mixSubBlockDim + targetId % vecSubBlockDim;
+        uint64_t cubeTargetBlockIdx = targetId * mixSubBlockDim + vecSubBlockDim;
+        return dumpIdx == vecTargetBlockIdx || dumpIdx == cubeTargetBlockIdx;
+    }
+    return dumpIdx == static_cast<uint64_t>(checkBlockId);
+}
+
+AICORE_FUNC_HEAD bool IsTargetDumpBlock(__gm__ RecordGlobalHead *head, uint64_t dumpIdx)
+{
+#if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510))
+    return IsTargetDumpBlockIdx(head->checkParms.checkBlockId, dumpIdx, C220_VEC_SUB_BLOCKDIM, C220_MIX_SUB_BLOCKDIM);
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    return IsTargetDumpBlockIdx(head->checkParms.checkBlockId, dumpIdx, A6_VEC_SUB_BLOCKDIM, A6_MIX_SUB_BLOCKDIM);
+#else
+    return IsTargetDumpBlockIdx(head->checkParms.checkBlockId, dumpIdx, 0U, 0U);
+#endif
+}
+
 AICORE_FUNC_HEAD uint64_t CalcMemInfoOffset(__gm__ RecordGlobalHead *head, uint64_t dumpIdx, uint32_t hostMemoryNum,
     uint32_t peerMemoryNum, uint64_t &threadOffset) {
     int16_t checkBlockId = head->checkParms.checkBlockId;
@@ -253,6 +280,7 @@ public:
         BlockType blockType{};
         uint8_t vecSubBlockDim = 0;
         uint64_t dumpIdx = CalcDumpBlockIdx(blockType, blockIdx, vecSubBlockDim);
+        isTargetDumpBlock_ = IsTargetDumpBlock(globalHead, dumpIdx);
         /// 如果开启单核检测，sanitizer_init内存申请接口只会按照单核去申请内存，
         /// 则memInfoSimdBlock_记录的核数就等于blockOffset，不需要加上blockIdx，此时单核的记录都会记录到mix 0核的位置；
         uint64_t threadOffset{};
@@ -260,13 +288,14 @@ public:
             CalcMemInfoOffset(
                 globalHead, dumpIdx, simdBlockZeroHead->hostMemoryNum, simdBlockZeroHead->peerMemoryNum, threadOffset);
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201)
-        memInfoSimtBlock_ = memInfoSimdBlock_ + threadOffset;
+        // 单核检测时非目标核没有分配SIMT/shadow区域，不能按目标核偏移计算，避免越界访问后续block
+        memInfoSimtBlock_ = isTargetDumpBlock_ ? memInfoSimdBlock_ + threadOffset : nullptr;
 #endif
         auto memInfoBlockHead = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimdBlock_);
         /// 后续增加新的字段，字段信息需要记录到memInfoBlockHead，记录到memInfoHead由于dcci的特性可能导致记录信息丢失
         memInfoBlockHead->blockInfo.vecSubBlockDim = vecSubBlockDim;
         memInfoBlockHead->blockInfo.blockType = blockType;
-        check_.Init(memInfo, memInfoSimtBlock_, memInfoSimdBlock_, blockIdx_);
+        check_.Init(memInfo, memInfoSimtBlock_, memInfoSimdBlock_, blockIdx_, isTargetDumpBlock_);
     }
 
     /* @tparam recordType 记录类型枚举
@@ -334,6 +363,7 @@ private:
     __gm__ uint8_t *memInfoSimdBlock_ = nullptr;     // simd信息记录的位置
     __gm__ uint8_t *memInfo_ = nullptr;
     int16_t blockIdx_{};
+    bool isTargetDumpBlock_{true};                    // 当前核是否为目标检测核（决定实际分配的缓存大小）
     OnlineCheck check_;
 };
 
@@ -363,7 +393,7 @@ AICORE_FUNC_HEAD void Recorder::DumpRecord(Record const &record)
     }
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
-    if (recordType == RecordType::SIMT_CALL) {
+    if (recordType == RecordType::SIMT_CALL && isTargetDumpBlock_) {
         __gm__ RecordBlockHead *simdBlockHead = reinterpret_cast<__gm__ RecordBlockHead*>(memInfoSimdBlock_);
         auto idx = simdBlockHead->blockInfo.simtCallCount % SIMT_CALL_PC_ARR_SIZE;
         simdBlockHead->blockInfo.simtCallPcArr[idx] = record.location.pc;
@@ -372,7 +402,12 @@ AICORE_FUNC_HEAD void Recorder::DumpRecord(Record const &record)
 #endif
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
-    DumpSimtRecord<recordType>(record);
+    if (isTargetDumpBlock_) {
+        DumpSimtRecord<recordType>(record);
+    } else {
+        // 非目标核没有SIMT记录区，跨核同步等保留下来的记录写入其固定大小的SIMD缓存
+        DumpSimdRecord<recordType>(record);
+    }
 #else
     DumpSimdRecord<recordType>(record);
 #endif
@@ -392,8 +427,15 @@ AICORE_FUNC_HEAD void Recorder::DumpSimdRecord(Record const &record)
     bool recordWritten = false;
     uint64_t recordHeadSize = GetRecordHeadSize(simdBlockHead->hostMemoryNum, simdBlockHead->peerMemoryNum);
     // SIMT起点相对于block头，writeOffset相对于记录区；统一基准，避免写穿SIMT头
-    uint64_t simdEndOffset = globalHead->supportSimt ? globalHead->offsetInfo.simtErrorInfo.offset :
-        recordHeadSize + globalHead->checkParms.cacheSize * MB_TO_BYTES;
+    uint64_t simdEndOffset = 0;
+    if (!isTargetDumpBlock_) {
+        // 单核检测时非目标核只分配固定大小缓存，必须按实际分配边界截断，避免写穿后续核的block头
+        simdEndOffset = recordHeadSize + SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE * MB_TO_BYTES;
+    } else if (globalHead->supportSimt) {
+        simdEndOffset = globalHead->offsetInfo.simtErrorInfo.offset;
+    } else {
+        simdEndOffset = recordHeadSize + globalHead->checkParms.cacheSize * MB_TO_BYTES;
+    }
     if (recordHeadSize + writeOffset + CACHE_LINE_SIZE + recordBytes < simdEndOffset &&
         simdBlockHead->recordCount == simdBlockHead->recordWriteCount) {
         auto recordTypePtr = reinterpret_cast<__gm__ RecordType *>(memInfoSimdBlock_ + recordHeadSize + writeOffset);
@@ -415,7 +457,7 @@ AICORE_FUNC_HEAD void Recorder::DumpSimdRecord(Record const &record)
     // 仅在本次记录确实写该线时刷回第二条线，其余记录只刷写到的字段，避免每条记录多一次 dcci。
     bool flushSecondLine = firstRecord;
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(__DAV_VEC__)
-    if (recordType == RecordType::SIMT_CALL) {
+    if (recordType == RecordType::SIMT_CALL && isTargetDumpBlock_) {
         // DumpRecord updates the call count even when the record buffer is full.
         flushSecondLine = true;
     }
@@ -429,6 +471,9 @@ AICORE_FUNC_HEAD void Recorder::DumpSimdRecord(Record const &record)
 template<RecordType recordType, typename Record>
 AICORE_FUNC_HEAD void Recorder::DumpSimtRecord(Record const &record)
 {
+    if (memInfoSimtBlock_ == nullptr) {
+        return;
+    }
     __gm__ SimtRecordBlockHead *simtBlockHead = reinterpret_cast<__gm__ SimtRecordBlockHead*>(memInfoSimtBlock_);
     uint64_t writeOffset = simtBlockHead->writeOffset;
     __gm__ RecordGlobalHead *globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);
@@ -532,7 +577,7 @@ AICORE_FUNC_HEAD void Recorder::Check(Record const &record)
                   "The RecordType enum did not match with the actual Record Type.");
 #endif
 
-    if (memInfo_ == nullptr) {
+    if (memInfo_ == nullptr || !isTargetDumpBlock_) {
         return;
     }
 
@@ -553,7 +598,7 @@ AICORE_FUNC_HEAD void Recorder::UpdateSyncThreadCount(Record const &record)
 {
     (void)recordType;
     (void)record;
-    if (memInfo_ == nullptr) {
+    if (memInfo_ == nullptr || !isTargetDumpBlock_) {
         return;
     }
 
@@ -577,7 +622,7 @@ template<typename Record>
 AICORE_FUNC_HEAD void Recorder::CopyShadowMemoryToMemInfo(Record const &record)
 {
     (void)record;
-    if (memInfo_ == nullptr) { return; }
+    if (memInfo_ == nullptr || !isTargetDumpBlock_) { return; }
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201) && defined(SIMT_MODE)
     auto globalHead = reinterpret_cast<__gm__ RecordGlobalHead *>(memInfo_);

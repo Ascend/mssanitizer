@@ -50,7 +50,7 @@ target_compile_options(${smoke_testcase}_npu PRIVATE
 
 **问题现象**
 
-使用msSanitizer工具进行异常检测时，提示"113023 records undetected, please use --cache-size=_xx_  to run the operator again"。
+使用msSanitizer工具进行异常检测时，提示"113023 records lost, please use --cache-size=_xx_  to run the operator again"。
 
 **原因分析**
 
