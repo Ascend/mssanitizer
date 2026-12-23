@@ -61,6 +61,7 @@ public:
      * @param pcOffset [in] 要查询的 pcOffset
      */
     Stack Query(std::string const &kernelName, uint64_t pcOffset);
+    StackEachKernel Symbolize(std::string const &elfPath, std::set<uint64_t> const &pcOffsets) const;
 
     void SetIsPrintFullStack(bool isPrintFullStack){ isPrintFullStack_ = isPrintFullStack; }
 

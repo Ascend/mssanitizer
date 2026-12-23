@@ -85,13 +85,13 @@ public:
     void ClearBlockId(uint64_t addr, uint64_t size) const;
 
     // 未使用内存统计
-    ErrorMsg CheckUnusedMem(uint64_t addr, uint64_t size);
+    ErrorMsg CheckUnusedMem(const HeapBlock &block);
     // 内存泄漏且未使用统计
     ErrorMsgList CheckUnusedHeap();
     UnusedHeap GetUnusedHeap();
     // for heap blocks
     bool AddHeapBlock(const MemOpRecord &record);
-    ErrorMsg FreeHeapBlock(const MemOpRecord &record, uint64_t &size);
+    ErrorMsg FreeHeapBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock = nullptr);
 
     ErrorMsgList DoLeakCheck();
 

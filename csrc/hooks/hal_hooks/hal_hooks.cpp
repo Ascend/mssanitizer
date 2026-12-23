@@ -188,6 +188,8 @@ drvError_t halMemcpy2D(MEMCPY2D *pCopy)
         uint64_t dpitch = pCopy->copy2d.dpitch;
         uint64_t spitch = pCopy->copy2d.spitch;
         HookReport& report = HookReport::Instance();
+        const std::string backtrace = pCopy->copy2d.height != 0 && (isDstDevicePtr || isSrcDevicePtr) ?
+            report.CaptureBacktrace() : std::string{};
         bool result = true;
         for (uint64_t r = 0; r < pCopy->copy2d.height; ++r) {
             if (r >= MAX_MEMORY_RECORD_HEIGHT) {  // height max num MAX_MEMORY_RECORD_HEIGHT Prevent infinite loops
@@ -196,11 +198,11 @@ drvError_t halMemcpy2D(MEMCPY2D *pCopy)
             }
             ReportAddrInfo addrInfo{dst + r * dpitch, pCopy->copy2d.width, MemInfoSrc::HAL};
             if (isDstDevicePtr) {
-                result &= report.ReportStore(addrInfo);
+                result &= report.ReportStore(addrInfo, backtrace);
             }
             if (isSrcDevicePtr) {
                 addrInfo.addr = src + r * spitch;
-                result &= report.ReportLoad(addrInfo);
+                result &= report.ReportLoad(addrInfo, backtrace);
             }
         }
         if (!result) {

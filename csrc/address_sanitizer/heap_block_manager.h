@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,12 +36,19 @@ struct HeapBlock {
     int32_t moduleId{};
     uint32_t lineNo{};
     std::string fileName;
+    std::shared_ptr<const std::string> backtrace;
     bool isInvalid{};          // 表示当前的heap是否非法，比如mstx中heap的范围超过了rt malloc的范围
 
     HeapBlock() = default;
-    explicit HeapBlock(MemOpRecord record) : serialNo(record.serialNo), addr(record.dstAddr),
-        len(record.memSize), moduleId(record.moduleId), lineNo(record.lineNo),
-        fileName(std::string(record.fileName)), isInvalid(false) {}
+    HeapBlock(const MemOpRecord &record, const std::shared_ptr<const std::string> &allocationBacktrace)
+        : serialNo(record.serialNo), addr(record.dstAddr), len(record.memSize), moduleId(record.moduleId),
+          lineNo(record.lineNo), fileName(record.fileName), backtrace(allocationBacktrace), isInvalid(false) {}
+
+    const std::string &GetBacktrace() const
+    {
+        static const std::string empty;
+        return backtrace == nullptr ? empty : *backtrace;
+    }
 
     friend bool operator<(const HeapBlock &a, const HeapBlock &b)
     {
@@ -83,25 +91,27 @@ public:
     /// 同一个heap下包含多个region，并且不同的region起始地址可能相同，故用vec保存region
     using RegionBlocks = std::map<uint64_t, std::vector<HeapBlock>>;
     using HeapBlockAddFunc = bool (HeapBlockManager::*)(const MemOpRecord &record);
-    using HeapBlockFreeFunc = ErrorMsg (HeapBlockManager::*)(const MemOpRecord &record, uint64_t &size);
+    using HeapBlockFreeFunc = ErrorMsg (HeapBlockManager::*)(const MemOpRecord &record, uint64_t &size,
+        HeapBlock *releasedBlock);
 
     bool AddHeapBlock(const MemOpRecord &record);
-    ErrorMsg FreeHeapBlock(const MemOpRecord &record, uint64_t &size);
+    ErrorMsg FreeHeapBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock = nullptr);
     HeapBlocks const &GetHeapBlocks(void) const { return heapBlocks_; }
     ErrorMsgList DoLeakCheck(void) const;
     uint64_t GetHeapBlockSize(const MemOpRecord &record) const;
 
 private:
+    std::shared_ptr<const std::string> GetAllocationBacktrace(const char *backtrace);
     HeapBlocks &GetHeapBlocks(MemInfoSrc infoSrc);
     HeapType GetHeapType(const MemOpRecord &record);
     bool AddRtDfxBlock(const MemOpRecord &record);
     bool AddByPassBlock(const MemOpRecord &record);
     bool AddMstxHeapBlock(const MemOpRecord &record);
     bool AddMstxRegionBlock(const MemOpRecord &record);
-    ErrorMsg FreeRtDfxBlock(const MemOpRecord &record, uint64_t &size);
-    ErrorMsg FreeByPassBlock(const MemOpRecord &record, uint64_t &size);
-    ErrorMsg FreeMstxHeapBlock(const MemOpRecord &record, uint64_t &size);
-    ErrorMsg FreeMstxRegionBlock(const MemOpRecord &record, uint64_t &size);
+    ErrorMsg FreeRtDfxBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock);
+    ErrorMsg FreeByPassBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock);
+    ErrorMsg FreeMstxHeapBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock);
+    ErrorMsg FreeMstxRegionBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock);
     void DeleteMstxInfo(const MemOpRecord &record, uint64_t freeSize);
 
 private:
@@ -109,6 +119,7 @@ private:
     HeapBlocks heapBlocksForDfx_;
     HeapBlocks mstxHeapBlocks_;
     RegionBlocks mstxRegionBlocks_;
+    std::shared_ptr<const std::string> lastAllocationBacktrace_;
     std::unordered_map<HeapType, HeapBlockAddFunc> heapAddMap_;
     std::unordered_map<HeapType, HeapBlockFreeFunc> heapFreeMap_;
 };

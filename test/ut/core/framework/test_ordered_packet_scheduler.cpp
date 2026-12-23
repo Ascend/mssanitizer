@@ -366,7 +366,9 @@ TEST(OrderedPacketScheduler, BrokenCompletionAtShutdownReportsIncomplete) {
 
 // 测试场景：所有方分配未消费时到达P2PMap，访存未完成时到达所有方FREE
 // 测试预期：Map等待分配完成，FREE等待使用方访存完成，而非只等入队返回
-TEST(OrderedPacketScheduler, P2PMappingWaitsForAllocationAndProtectsReaders) {
+class OrderedP2PMappingTest : public testing::TestWithParam<bool> {};
+
+TEST_P(OrderedP2PMappingTest, P2PMappingWaitsForAllocationAndProtectsReaders) {
     Config config{};
     Checker owner(config, false);
     Checker access(config, false);
@@ -412,12 +414,21 @@ TEST(OrderedPacketScheduler, P2PMappingWaitsForAllocationAndProtectsReaders) {
         scheduler.Submit({712, toOwner ? std::thread::id{} : std::this_thread::get_id(),
             toOwner ? &owner : &access, std::move(packet), {}});
     };
+    auto memoryPacket = [&](const HostMemRecord &memory) {
+        if (!GetParam()) {
+            return Packet(memory);
+        }
+        SanitizerRecord record{};
+        record.version = RecordVersion::MEMORY_RECORD;
+        record.payload.memoryRecord = MemOpRecord(memory);
+        return Packet(record, "/tmp/app(main+0x1) [0x10]");
+    };
     submit(1, true, Packet(summaryOwner));
-    submit(2, true, Packet(malloc));
+    submit(2, true, memoryPacket(malloc));
     submit(3, false, Packet(summaryAccess));
     submit(4, false, Packet(P2PMappingRecord{1, 2, 0x1000, 8, 0x1000}));
-    submit(5, false, Packet(load));
-    submit(6, true, Packet(free));
+    submit(5, false, memoryPacket(load));
+    submit(6, true, memoryPacket(free));
     {
         std::unique_lock<std::mutex> lock(mutex);
         EXPECT_TRUE(cv.wait_for(lock, std::chrono::seconds(3), [&] { return dispatched.size() >= 3; }));
@@ -433,6 +444,7 @@ TEST(OrderedPacketScheduler, P2PMappingWaitsForAllocationAndProtectsReaders) {
     scheduler.Finish();
     EXPECT_EQ(dispatched, (std::vector<uint64_t>{1, 2, 3, 4, 5, 6}));
 }
+INSTANTIATE_TEST_CASE_P(MemoryRecordTypes, OrderedP2PMappingTest, testing::Bool());
 
 // 测试场景：所有方的内存写入尚未完成时，访问方提交带 scope 的 P2P 撤销事件
 // 测试预期：撤销事件等待所有方写入完成后再派发，保持 writer 顺序

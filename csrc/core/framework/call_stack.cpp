@@ -279,6 +279,14 @@ CallStack::Stack CallStack::Query(std::string const &kernelName, uint64_t pcOffs
     return this->pcStackMap_[kernelName][pcOffset];
 }
 
+CallStack::StackEachKernel CallStack::Symbolize(std::string const &elfPath, std::set<uint64_t> const &pcOffsets) const
+{
+    if (pcOffsets.empty()) {
+        return {};
+    }
+    return ParseStacks(RunSymbolizer(elfPath, pcOffsets));
+}
+
 void CallStack::CachePcOffsets(std::string const &kernelName, std::set<uint64_t> pcOffsets)
 {
     // 过滤 INVALID_PC_OFFSET

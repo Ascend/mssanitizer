@@ -53,6 +53,7 @@ enum class PacketType : uint32_t {
     KERNEL_REPORT_BEGIN, // 成功同步后的回传组，占据一个全局编号
     KERNEL_REPORT_END, // 组内记录及辅助清理正常结束，无载荷
     KERNEL_REPORT_ABORT, // 回传提前结束，记录不完整，无载荷
+    HOST_MEMORY_RECORD,  // 带调用栈的 Host 内存操作记录
 
     // 用于server向client发送的消息
     IPC_RESPONSE = 3000,
@@ -136,6 +137,13 @@ public:
     explicit Packet(SanitizerRecord const &record) : type_{PacketType::SANITIZER_RECORD}
     {
         payload_.sanitizerRecord = record;
+        RebindBinary();
+    }
+    Packet(SanitizerRecord const &record, std::string backtrace)
+        : type_{PacketType::HOST_MEMORY_RECORD}, binaryHolder_{std::move(backtrace)}
+    {
+        payload_.sanitizerRecord = record;
+        RebindBinary();
     }
     explicit Packet(MemRegionPermissionDesc const &desc) : type_{PacketType::MEM_REGION_PERMISSION}
     {
@@ -214,13 +222,19 @@ private:
     uint64_t orderId_{};
     uint32_t groupSequence_{}; // 随包移动，用于同一全局位置内的流式排序
     Payload payload_;
-    /// 二进制载荷的实际存储；payload_.binary.buf 指向其内部数据，随对象生命周期自动释放
+    /// 二进制载荷或 Host 调用栈的实际存储，随对象生命周期自动释放
     std::string binaryHolder_;
     /// fd 路径的二进制存储（mmap zero-copy），与 binaryHolder_ 二选一
     BinaryBuffer::Ptr binaryBuffer_;
 
     void RebindBinary(void)
     {
+        if ((type_ == PacketType::SANITIZER_RECORD || type_ == PacketType::HOST_MEMORY_RECORD) &&
+            payload_.sanitizerRecord.version == RecordVersion::MEMORY_RECORD) {
+            payload_.sanitizerRecord.payload.memoryRecord.backtrace =
+                binaryHolder_.empty() ? nullptr : binaryHolder_.c_str();
+            return;
+        }
         if (!IsBinaryPacket(type_)) {
             return;
         }
@@ -290,6 +304,7 @@ private:
     Packet GetBinaryDataPacket(void);
 
     Packet GetKernelBinaryPacket(void);
+    Packet GetHostMemoryPacket(void);
     inline bool CheckBinarySize(uint64_t size);
     void Fail(std::string reason);
 
@@ -297,6 +312,8 @@ private:
     std::shared_ptr<Extractor> extractor_;
     PacketHead head_{PacketType::INVALID, 0, 0};
     uint64_t binarySize_{0};
+    uint64_t bytesToDiscard_{0};
+    bool discardPacket_{false};
     std::deque<ReceivedFd> binaryFds_;
     std::string error_;
 };

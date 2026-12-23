@@ -24,6 +24,7 @@
 
 #include "communication.h"
 #include "config.h"
+#include "host_backtrace.h"
 #include "protocol.h"
 #include "utility/serializer.h"
 
@@ -91,11 +92,18 @@ private:
 
 // 从上报消息中取出内存记录的操作类型，用于校验 Report* 到 MemOpType 的映射。
 MemOpType ParseMemOpType(const std::string &msg) {
-    if (msg.size() < sizeof(PacketHead) + sizeof(SanitizerRecord)) {
+    if (msg.size() < sizeof(PacketHead)) {
+        return MemOpType::INVALID;
+    }
+    PacketHead head{};
+    std::memcpy(&head, msg.data(), sizeof(head));
+    const size_t recordOffset = sizeof(PacketHead) +
+        (head.type == PacketType::HOST_MEMORY_RECORD ? sizeof(uint64_t) : 0);
+    if (msg.size() < recordOffset + sizeof(SanitizerRecord)) {
         return MemOpType::INVALID;
     }
     SanitizerRecord record{};
-    std::memcpy(&record, msg.data() + sizeof(PacketHead), sizeof(record));
+    std::memcpy(&record, msg.data() + recordOffset, sizeof(record));
     return record.payload.memoryRecord.type;
 }
 
@@ -108,7 +116,6 @@ public:
 
     bool NextSanitizerRecord(std::string &packet) {
         constexpr size_t headerSize = sizeof(PacketHead);
-        constexpr size_t packetSize = sizeof(PacketHead) + sizeof(SanitizerRecord);
         while (true) {
             if (received_.size() < headerSize) {
                 if (!Fill()) {
@@ -118,7 +125,23 @@ public:
             }
             PacketHead head{};
             std::memcpy(&head, received_.data(), headerSize);
-            if (head.type != PacketType::SANITIZER_RECORD) {
+            size_t packetSize = headerSize + sizeof(SanitizerRecord);
+            if (head.type == PacketType::HOST_MEMORY_RECORD) {
+                constexpr size_t prefixSize = headerSize + sizeof(uint64_t);
+                if (received_.size() < prefixSize) {
+                    if (!Fill()) {
+                        return false;
+                    }
+                    continue;
+                }
+                uint64_t payloadSize = 0;
+                std::memcpy(&payloadSize, received_.data() + headerSize, sizeof(payloadSize));
+                if (payloadSize < sizeof(SanitizerRecord) ||
+                    payloadSize > sizeof(SanitizerRecord) + MAX_HOST_BACKTRACE_SIZE) {
+                    return false;
+                }
+                packetSize = prefixSize + payloadSize;
+            } else if (head.type != PacketType::SANITIZER_RECORD) {
                 return false;
             }
             if (received_.size() < packetSize) {
@@ -300,8 +323,13 @@ TEST_F(HookReportTest, ReportDeviceTypeKernelInfoMemOp_expect_success)
             } else if (head.type == PacketType::KERNEL_SUMMARY) {
                 payloadSize = sizeof(KernelSummary);
             } else {
-                ASSERT_EQ(head.type, PacketType::SANITIZER_RECORD);
-                payloadSize = sizeof(SanitizerRecord);
+                ASSERT_EQ(head.type, PacketType::HOST_MEMORY_RECORD);
+                if (received.size() < sizeof(PacketHead) + sizeof(uint64_t)) {
+                    break;
+                }
+                uint64_t size = 0;
+                std::memcpy(&size, received.data() + sizeof(PacketHead), sizeof(size));
+                payloadSize = sizeof(size) + size;
             }
             const size_t packetSize = sizeof(PacketHead) + payloadSize;
             if (received.size() < packetSize) {
@@ -508,4 +536,110 @@ TEST_F(HookReportTest, FailedWriteStopsSubsequentPackets) {
     EXPECT_NE(testing::internal::GetCapturedStderr().find("detection result is incomplete"), std::string::npos);
     EXPECT_TRUE(hook.sendFailed_);
     EXPECT_EQ(hook.nextOrderId_, nextOrderId + 1);
+}
+
+TEST(HookReport, capture_backtrace_expect_parseable_bounded_frames)
+{
+    auto payload = HookReport::CreateBacktracePayload();
+    EXPECT_FALSE(payload.empty());
+    EXPECT_LE(payload.size(), MAX_HOST_BACKTRACE_SIZE);
+    auto stack = ParseBacktrace(payload);
+    ASSERT_FALSE(stack.empty());
+    EXPECT_LE(stack.size(), 16U);
+    EXPECT_TRUE(stack[0].hasSymbolizerPc);
+}
+
+TEST_F(HookReportTest, all_memory_operations_expect_backtrace_in_protocol)
+{
+    auto &hook = HookReport::Instance();
+    ReportAddrInfo info(0x1000, 32, MemInfoSrc::ACL);
+    const auto firstOrderId = hook.nextOrderId_;
+    for (int i = 0; i < 6; ++i) {
+        switch (i) {
+            case 0: ASSERT_TRUE(hook.ReportMalloc(info)); break;
+            case 1: ASSERT_TRUE(hook.ReportFree(info)); break;
+            case 2: ASSERT_TRUE(hook.ReportMemset(info)); break;
+            case 3: ASSERT_TRUE(hook.ReportMemcpy(info, 0x2000)); break;
+            case 4: ASSERT_TRUE(hook.ReportLoad(info)); break;
+            case 5: ASSERT_TRUE(hook.ReportStore(info)); break;
+        }
+        MemCheckProtocol protocol;
+        Packet packet;
+        do {
+            std::string message;
+            ASSERT_TRUE(server_->WaitForMessage(message));
+            protocol.Feed(message);
+            packet = protocol.GetPacket();
+        } while (packet.GetType() == PacketType::INVALID);
+        ASSERT_EQ(packet.GetType(), PacketType::HOST_MEMORY_RECORD);
+        EXPECT_EQ(packet.GetOrderId(), firstOrderId + i);
+        const auto &record = packet.GetPayload().sanitizerRecord.payload.memoryRecord;
+        ASSERT_NE(record.backtrace, nullptr);
+        EXPECT_FALSE(ParseBacktrace(record.backtrace).empty());
+        EXPECT_EQ(record.serialNo, static_cast<uint64_t>(i));
+    }
+}
+
+TEST_F(HookReportTest, repeated_rows_expect_shared_trace_and_separate_records)
+{
+    auto &hook = HookReport::Instance();
+    const auto stack = hook.CaptureBacktrace();
+    ASSERT_FALSE(stack.empty());
+    const auto firstOrder = hook.nextOrderId_;
+    for (uint64_t row = 0; row < 3; ++row) {
+        ASSERT_TRUE(hook.ReportStore(ReportAddrInfo{0x1000 + row * 64, 32, MemInfoSrc::ACL}, stack));
+        ASSERT_TRUE(hook.ReportLoad(ReportAddrInfo{0x2000 + row * 128, 32, MemInfoSrc::ACL}, stack));
+    }
+
+    PacketReader reader(
+        [this](std::string &part) { return server_->TryWaitForMessage(part, std::chrono::seconds(5)); });
+    for (uint64_t index = 0; index < 6; ++index) {
+        std::string data;
+        ASSERT_TRUE(reader.NextSanitizerRecord(data));
+        MemCheckProtocol protocol;
+        protocol.Feed(data);
+        auto packet = protocol.GetPacket();
+        ASSERT_EQ(packet.GetType(), PacketType::HOST_MEMORY_RECORD);
+        EXPECT_EQ(packet.GetOrderId(), firstOrder + index);
+        const auto &record = packet.GetPayload().sanitizerRecord.payload.memoryRecord;
+        const bool isStore = index % 2 == 0;
+        EXPECT_EQ(record.type, isStore ? MemOpType::STORE : MemOpType::LOAD);
+        EXPECT_EQ(record.dstAddr, isStore ? 0x1000 + index / 2 * 64 : 0x2000 + index / 2 * 128);
+        EXPECT_EQ(record.memSize, 32U);
+        ASSERT_NE(record.backtrace, nullptr);
+        EXPECT_EQ(record.backtrace, stack);
+    }
+    EXPECT_FALSE(reader.HasBufferedBytes());
+}
+
+TEST_F(HookReportTest, buffered_memory_operations_expect_original_backtrace)
+{
+    auto &hook = HookReport::Instance();
+    hook.determined_ = false;
+    ASSERT_TRUE(hook.ReportMalloc(0x2000, 32, MemInfoSrc::HAL));
+    EXPECT_TRUE(hook.recordBuffer_.empty());
+    for (int i = 0; i < 4; ++i) {
+        hook.determined_ = false;
+        switch (i) {
+            case 0: ASSERT_TRUE(hook.ReportMalloc(0x1000, 32, MemInfoSrc::RT)); break;
+            case 1: ASSERT_TRUE(hook.ReportFree(0x1000, MemInfoSrc::RT)); break;
+            case 2: ASSERT_TRUE(hook.ReportLoad(0x1000, 32, MemInfoSrc::RT)); break;
+            case 3: ASSERT_TRUE(hook.ReportStore(0x1000, 32, MemInfoSrc::RT)); break;
+        }
+        ASSERT_EQ(hook.recordBuffer_.size(), 1U);
+        const std::string captured = hook.recordBuffer_.front().backtrace;
+        ASSERT_FALSE(captured.empty());
+        hook.DetermineMemInfoSrc();
+        MemCheckProtocol protocol;
+        Packet packet;
+        do {
+            std::string message;
+            ASSERT_TRUE(server_->WaitForMessage(message));
+            protocol.Feed(message);
+            packet = protocol.GetPacket();
+        } while (packet.GetType() == PacketType::INVALID);
+        ASSERT_EQ(packet.GetType(), PacketType::HOST_MEMORY_RECORD);
+        ASSERT_NE(packet.GetPayload().sanitizerRecord.payload.memoryRecord.backtrace, nullptr);
+        EXPECT_EQ(packet.GetPayload().sanitizerRecord.payload.memoryRecord.backtrace, captured);
+    }
 }

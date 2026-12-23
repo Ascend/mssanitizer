@@ -59,6 +59,7 @@ struct RawBatch {
 struct WorkArgs {
     BroadcastEvent eventType;
     SanitizerRecord record;
+    std::string backtrace;
     std::vector<SanEvent> event;
     DeviceInfoSummary deviceInfo;
     KernelSummary kernelSummary;

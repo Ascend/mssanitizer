@@ -27,6 +27,7 @@
 #include <functional>
 #include <algorithm>
 #include "core/framework/call_stack.h"
+#include "core/framework/host_backtrace.h"
 #include "core/framework/record_defs.h"
 #include "core/framework/record_format.h"
 #include "core/framework/utility/types.h"
@@ -95,6 +96,7 @@ struct ErrorMsg {
     struct AuxData {
         AuxData()
             : badAddr{}, nBadBytes{0UL}, baseAddr{}, baseSize{}, space{AddressSpace::UNKNOWN}, moduleId(-1), fileName{},
+              backtrace{},
               lineNo{0UL}, coreId{0UL}, blockType{BlockType::AICUBE}, pc{0UL}, serialNo(0L), vectorMask{}, maskMode{},
               side{MemOpSide::HOST}, threadLoc{}, conflictedThreadLoc{}, instrName{}, isSimt{false},
               displayThread{false} {}
@@ -105,6 +107,7 @@ struct ErrorMsg {
         AddressSpace space;
         int32_t moduleId;
         std::string fileName;
+        std::string backtrace;
         uint64_t lineNo;
         int32_t coreId;
         BlockType blockType;
@@ -132,6 +135,7 @@ struct ErrorMsg {
             auxData.nBadBytes == rhs.auxData.nBadBytes && auxData.space == rhs.auxData.space &&
             auxData.moduleId == rhs.auxData.moduleId && auxData.fileName == rhs.auxData.fileName &&
             auxData.lineNo == rhs.auxData.lineNo && auxData.pc == rhs.auxData.pc &&
+            auxData.backtrace == rhs.auxData.backtrace &&
             auxData.isSimt == rhs.auxData.isSimt && auxData.displayThread == rhs.auxData.displayThread &&
             auxData.threadLoc == rhs.auxData.threadLoc;
     }
@@ -144,6 +148,7 @@ struct ErrorMsg {
             HashEnum(error.auxData.space) ^
             std::hash<int32_t>()(error.auxData.moduleId) ^
             std::hash<std::string>()(error.auxData.fileName) ^
+            std::hash<std::string>()(error.auxData.backtrace) ^
             std::hash<uint64_t>()(error.auxData.lineNo) ^
             std::hash<uint64_t>()(error.auxData.pc) ^
             std::hash<uint64_t>()(error.auxData.isSimt) ^
@@ -297,15 +302,36 @@ inline std::ostream &PrintClassicLocation(std::ostream &os, const ErrorMsg & msg
     return os << " (serialNo:" << msg.auxData.serialNo << ")" << std::endl;
 }
 
+inline bool PrintHostBacktrace(std::ostream &os, const ErrorMsg &msg, char const *prefix,
+    HostBacktraceCache *cache = nullptr)
+{
+    auto stack = RenderHostBacktrace(msg.auxData.backtrace, cache);
+    if (stack.empty()) {
+        return false;
+    }
+    os << prefix << "host backtrace (serialNo:" << msg.auxData.serialNo << ")" << std::endl << stack;
+    if (!IsUnknownFileName(msg.auxData.fileName)) {
+        os << prefix << msg.auxData.fileName << ":" << msg.auxData.lineNo
+           << " (serialNo:" << msg.auxData.serialNo << ")" << std::endl;
+    }
+    return true;
+}
+
 inline std::ostream &PrintLocationInfo(std::ostream &os, const ErrorMsg &msg)
 {
+    const bool printedHost = !msg.auxData.backtrace.empty() &&
+        PrintHostBacktrace(os, msg, "======    code in ");
     if (msg.auxData.pc == 0UL) {
-        return PrintClassicLocation(os, msg);
+        return printedHost ? os : PrintClassicLocation(os, msg);
     }
 
     CallStack::Stack stack = CallStack::Instance().Query(RuntimeContext::Instance().kernelSummary_.kernelName,
                                                          msg.auxData.pc);
     if (stack.empty()) {
+        if (printedHost) {
+            return os << "======    code in pc current 0x" << std::hex << msg.auxData.pc << std::dec <<
+                " (serialNo:" << msg.auxData.serialNo << ")" << std::endl;
+        }
         return PrintClassicLocation(os, msg);
     }
     if (msg.auxData.isSimt) {
@@ -397,18 +423,15 @@ inline std::ostream &PrintIllegalFree(std::ostream &out, const ReducedErrorMsg &
     ErrorMsg const &msg = reducedMsg.errorMsg;
     out <<
         "====== ERROR: illegal free() " << std::endl <<
-        "======    at " << msg.auxData.badAddr << " on GM" << std::endl <<
-        "======    code in ";
-    if (IsUnknownFileName(msg.auxData.fileName)) {
-        out << "<unknown>";
-    } else {
-        out << msg.auxData.fileName << ":" << msg.auxData.lineNo;
+        "======    at " << msg.auxData.badAddr << " on GM" << std::endl;
+    if (!msg.auxData.backtrace.empty() && PrintHostBacktrace(out, msg, "======    code in ")) {
+        return out;
     }
-    out << " (serialNo:" << msg.auxData.serialNo << ")" << std::endl;
-    return out;
+    return PrintClassicLocation(out, msg);
 }
 
-inline std::ostream &PrintMemLeak(std::ostream &out, const ReducedErrorMsg &reducedMsg)
+inline std::ostream &PrintMemLeak(std::ostream &out, const ReducedErrorMsg &reducedMsg,
+    HostBacktraceCache *cache = nullptr)
 {
     ErrorMsg const &msg = reducedMsg.errorMsg;
     out <<
@@ -417,8 +440,11 @@ inline std::ostream &PrintMemLeak(std::ostream &out, const ReducedErrorMsg &redu
     if (msg.auxData.moduleId != -1) {
         out << " by module " << msg.auxData.moduleId;
     }
-    out << std::endl <<
-        "======      allocated in ";
+    out << std::endl;
+    if (!msg.auxData.backtrace.empty() && PrintHostBacktrace(out, msg, "======      allocated in ", cache)) {
+        return out;
+    }
+    out << "======      allocated in ";
     if (IsUnknownFileName(msg.auxData.fileName)) {
         out << "<unknown>";
     } else {
@@ -428,19 +454,16 @@ inline std::ostream &PrintMemLeak(std::ostream &out, const ReducedErrorMsg &redu
     return out;
 }
 
-inline std::ostream &PrintUnusedMem(std::ostream &out, const ReducedErrorMsg &reducedMsg)
+inline std::ostream &PrintUnusedMem(std::ostream &out, const ReducedErrorMsg &reducedMsg,
+    HostBacktraceCache *cache = nullptr)
 {
     ErrorMsg const &msg = reducedMsg.errorMsg;
     out << "====== WARNING: Unused memory of " << msg.auxData.nBadBytes << " byte(s)" << std::endl <<
-        "======    at " << msg.auxData.badAddr << " on GM" << std::endl <<
-        "======    code in ";
-    if (IsUnknownFileName(msg.auxData.fileName)) {
-        out << "<unknown>";
-    } else {
-        out << msg.auxData.fileName << ":" << msg.auxData.lineNo;
+        "======    at " << msg.auxData.badAddr << " on GM" << std::endl;
+    if (!msg.auxData.backtrace.empty() && PrintHostBacktrace(out, msg, "======    code in ", cache)) {
+        return out;
     }
-    out << " (serialNo:" << msg.auxData.serialNo << ")" << std::endl;
-    return out;
+    return PrintClassicLocation(out, msg);
 }
 
 inline std::ostream &PrintUninitializedRead(std::ostream &out, const ReducedErrorMsg &reducedMsg)
@@ -558,8 +581,12 @@ inline std::ostream &operator<<(std::ostream &out, const ReducedErrorMsg &reduce
         {MemErrorType::ILLEGAL_ADDR_READ, PrintIllegalAddrRead},
         {MemErrorType::MISALIGNED_ACCESS, PrintMisalignedAccess},
         {MemErrorType::ILLEGAL_FREE, PrintIllegalFree},
-        {MemErrorType::MEM_LEAK, PrintMemLeak},
-        {MemErrorType::MEM_UNUSED, PrintUnusedMem},
+        {MemErrorType::MEM_LEAK, [](std::ostream &os, const ReducedErrorMsg &msg) -> std::ostream & {
+            return PrintMemLeak(os, msg);
+        }},
+        {MemErrorType::MEM_UNUSED, [](std::ostream &os, const ReducedErrorMsg &msg) -> std::ostream & {
+            return PrintUnusedMem(os, msg);
+        }},
         {MemErrorType::UNINITIALIZED_READ, PrintUninitializedRead},
         {MemErrorType::INTERNAL_ERROR, PrintInternalError},
         {MemErrorType::GM_ADDR_OUT_OF_BOUND, PrintGMAddrError},

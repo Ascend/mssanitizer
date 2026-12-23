@@ -126,21 +126,24 @@ void ReportMemcpyTransfer(
 void ReportMemcpy2dTransfer(uint64_t dstAddr, uint64_t dpitch, uint64_t srcAddr, uint64_t spitch, size_t width,
     size_t height, aclrtMemcpyKind kind, char const *filename, int lineno) {
     HookReport &report = HookReport::Instance();
+    const bool reportDst = kind == ACL_MEMCPY_HOST_TO_DEVICE || kind == ACL_MEMCPY_DEVICE_TO_DEVICE;
+    const bool reportSrc = kind == ACL_MEMCPY_DEVICE_TO_HOST || kind == ACL_MEMCPY_DEVICE_TO_DEVICE;
+    const std::string backtrace = height != 0 && (reportDst || reportSrc) ? report.CaptureBacktrace() : std::string{};
     bool result = true;
     for (uint64_t r = 0; r < height; ++r) {
         if (r >= MAX_MEMORY_RECORD_HEIGHT) { // height max num MAX_MEMORY_RECORD_HEIGHT Prevent infinite loops
             HOOK_LOG("halMemcpy2D pCopy copy2d height exceed 60*1024^3, skip others memcpy2d check");
             return;
         }
-        if (kind == ACL_MEMCPY_HOST_TO_DEVICE || kind == ACL_MEMCPY_DEVICE_TO_DEVICE) {
+        if (reportDst) {
             ReportAddrInfo addrInfo{
                 dstAddr + r * dpitch, width, static_cast<uint64_t>(lineno), filename, MemInfoSrc::ACL};
-            result &= report.ReportStore(addrInfo);
+            result &= report.ReportStore(addrInfo, backtrace);
         }
-        if (kind == ACL_MEMCPY_DEVICE_TO_HOST || kind == ACL_MEMCPY_DEVICE_TO_DEVICE) {
+        if (reportSrc) {
             ReportAddrInfo addrInfo{
                 srcAddr + r * spitch, width, static_cast<uint64_t>(lineno), filename, MemInfoSrc::ACL};
-            result &= report.ReportLoad(addrInfo);
+            result &= report.ReportLoad(addrInfo, backtrace);
         }
     }
     if (!result) {

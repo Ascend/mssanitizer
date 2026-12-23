@@ -638,6 +638,7 @@ ProgramStatus Command::Exec(const ParamList &execParams) {
                 HandleMemRegionPermission(checker, packet.GetPayload().memPermission);
                 break;
             case PacketType::SANITIZER_RECORD:
+            case PacketType::HOST_MEMORY_RECORD:
                 checker.Do(packet.GetPayload().sanitizerRecord);
                 break;
             case PacketType::GM_ADDR_OUT_OF_BOUND_RECORD:

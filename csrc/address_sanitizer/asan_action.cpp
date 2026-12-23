@@ -46,6 +46,7 @@ inline void FillErrorLocInfo(MemOpRecord const &record, ErrorMsg &msg)
     msg.auxData.serialNo = record.serialNo;
     msg.auxData.side = record.side;
     msg.auxData.recordType = record.recordType;
+    msg.auxData.backtrace = record.backtrace == nullptr ? "" : record.backtrace;
 }
 
 // 本地 GM 完全没有范围覆盖时，检查是否为获授权的合法远端地址。
@@ -112,6 +113,7 @@ ErrorMsgList AsanMalloc::doAction(ShadowMemory& shadowMemory, BoundsCheck &bound
         boundsCheck.Remove(record_.dstSpace, record_.dstAddr, record_.memSize) :
         boundsCheck.Add(record_.dstSpace, record_.dstAddr, record_.memSize, Bounds::DEFAULT_PERMISSION);
     if (errorMsg.isError) {
+        FillErrorLocInfo(record_, errorMsg);
         return {errorMsg};
     }
     return errorMsgs;
@@ -127,8 +129,11 @@ ErrorMsgList AsanFree::doAction(ShadowMemory& shadowMemory, BoundsCheck &boundsC
 
     uint64_t size{};
     ErrorMsg msg{};
+    HeapBlock releasedBlock;
+    const bool checkUnused = config.memCheck && config.checkUnusedMemory && !ignoreShadowMemory &&
+        record_.infoSrc != MemInfoSrc::BYPASS;
     if (!ignoreShadowMemory) {
-        msg = shadowMemory.FreeHeapBlock(record_, size);
+        msg = shadowMemory.FreeHeapBlock(record_, size, checkUnused ? &releasedBlock : nullptr);
         if (msg.isError) {
             msg.auxData.badAddr.addr = record_.dstAddr;
             FillErrorLocInfo(record_, msg);
@@ -143,14 +148,14 @@ ErrorMsgList AsanFree::doAction(ShadowMemory& shadowMemory, BoundsCheck &boundsC
         boundsCheck.Add(record_.dstSpace, record_.dstAddr, size, Bounds::DEFAULT_PERMISSION) :
         boundsCheck.Remove(record_.dstSpace, record_.dstAddr, size);
     if (msg.isError) {
+        FillErrorLocInfo(record_, msg);
         errorMsgs.emplace_back(msg);
     }
-    if (config.memCheck && config.checkUnusedMemory && !ignoreShadowMemory && record_.infoSrc != MemInfoSrc::BYPASS) {
-        msg = shadowMemory.CheckUnusedMem(record_.dstAddr, size);
-        if (msg.isError) {
-            msg.auxData.side = record_.side;
-            msg.auxData.serialNo = record_.serialNo;
-            errorMsgs.emplace_back(msg);
+    if (checkUnused && releasedBlock.len != 0) {
+        auto unusedMsg = shadowMemory.CheckUnusedMem(releasedBlock);
+        if (unusedMsg.isError) {
+            unusedMsg.auxData.side = record_.side;
+            errorMsgs.emplace_back(std::move(unusedMsg));
         }
     }
 

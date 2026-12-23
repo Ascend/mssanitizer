@@ -20,6 +20,7 @@
 #include <cstdint>
 
 #include "record_defs.h"
+#include "host_backtrace.h"
 #include "record_format.h"
 #include "utility/cpp_future.h"
 #include "utility/elf_loader.h"
@@ -48,6 +49,7 @@ bool IsKnownPacketType(PacketType type) {
     case PacketType::KERNEL_REPORT_BEGIN:
     case PacketType::KERNEL_REPORT_END:
     case PacketType::KERNEL_REPORT_ABORT:
+    case PacketType::HOST_MEMORY_RECORD:
     case PacketType::IPC_RESPONSE:
     case PacketType::KERNEL_RECORD_RESPONSE:
         return true;
@@ -234,20 +236,53 @@ inline bool MemCheckProtocol::CheckBinarySize(uint64_t size) {
     return false;
 }
 
+Packet MemCheckProtocol::GetHostMemoryPacket(void)
+{
+    std::string data;
+    if (!GetBinaryData(data)) {
+        return {};
+    }
+    SanitizerRecord record{};
+    if (data.size() > sizeof(record) + MAX_HOST_BACKTRACE_SIZE || !Deserialize(data, record) ||
+        record.version != RecordVersion::MEMORY_RECORD || data.find('\0', sizeof(record)) != std::string::npos) {
+        SAN_WARN_LOG("Invalid host memory record payload.");
+        discardPacket_ = true;
+        return {};
+    }
+    record.payload.memoryRecord.fileName[sizeof(record.payload.memoryRecord.fileName) - 1] = '\0';
+    return Packet(record, data.substr(sizeof(record)));
+}
+
 bool MemCheckProtocol::GetBinaryData(std::string &data)
 {
-    if (binarySize_ == 0UL) {
+    if (binarySize_ == 0UL && bytesToDiscard_ == 0UL) {
         if (!extractor_->Read(binarySize_)) {
             return false;
         }
         // 安全校验：长度字段来源于 IPC 流，可能被恶意篡改或损坏。
         // 上限取 kernel object（ELF 段）允许的最大尺寸，防止超大长度触发超量内存分配。
-        if (!CheckBinarySize(binarySize_)) {
+        if (head_.type == PacketType::HOST_MEMORY_RECORD) {
+            const uint64_t maxSize = sizeof(SanitizerRecord) + MAX_HOST_BACKTRACE_SIZE;
+            if (binarySize_ > maxSize) {
+                SAN_ERROR_LOG("Binary data length (%lu) exceeds the packet limit (%lu), drop this packet.",
+                    binarySize_, maxSize);
+                bytesToDiscard_ = binarySize_;
+                binarySize_ = 0UL;
+            }
+        } else if (!CheckBinarySize(binarySize_)) {
             return false;
         }
         if (binarySize_ > 0UL) {
             extractor_->Reserve(binarySize_);
         }
+    }
+    if (bytesToDiscard_ != 0UL) {
+        uint64_t size = std::min(bytesToDiscard_, extractor_->Size());
+        std::string discarded;
+        extractor_->Read(size, discarded);
+        bytesToDiscard_ -= size;
+        discardPacket_ = bytesToDiscard_ == 0UL;
+        return false;
     }
     if (!extractor_->Read(binarySize_, data)) {
         return false;
@@ -275,6 +310,8 @@ Packet MemCheckProtocol::GetPayLoad(PacketHead head) {
             return GetTriviallyCopyable<PeerAccessRecord>();
         case PacketType::SANITIZER_RECORD:
             return GetTriviallyCopyable<SanitizerRecord>();
+        case PacketType::HOST_MEMORY_RECORD:
+            return GetHostMemoryPacket();
         case PacketType::MEM_REGION_PERMISSION:
             return GetTriviallyCopyable<MemRegionPermissionDesc>();
         case PacketType::KERNEL_BINARY:
@@ -311,11 +348,15 @@ void MemCheckProtocol::Feed(std::string const &msg, ReceivedFd fd) {
 void MemCheckProtocol::Fail(std::string reason) {
     error_ = std::move(reason);
     binarySize_ = 0;
+    bytesToDiscard_ = 0;
+    discardPacket_ = false;
     binaryFds_.clear();
 }
 
 bool MemCheckProtocol::Finish() {
-    if (error_.empty() && (head_.type != PacketType::INVALID || extractor_->Size() != 0 || !binaryFds_.empty())) {
+    if (error_.empty() &&
+        (head_.type != PacketType::INVALID || extractor_->Size() != 0 ||
+         !binaryFds_.empty() || bytesToDiscard_ != 0)) {
         Fail("IPC connection closed with an incomplete frame");
     }
     return error_.empty();
@@ -323,28 +364,35 @@ bool MemCheckProtocol::Finish() {
 
 Packet MemCheckProtocol::GetPacket(void)
 {
-    if (!error_.empty()) {
-        return Packet{};
-    }
-    if (head_.type == PacketType::INVALID) {
-        if (!GetPacketHead(head_)) {
+    // 接收包头，并根据包头把RawBytes转换为对应的结构体
+    while (true) {
+        if (!error_.empty()) {
             return Packet{};
         }
         if (head_.type == PacketType::INVALID) {
-            Fail("Unknown IPC packet type");
-            return Packet{};
+            if (!GetPacketHead(head_)) {
+                return Packet{};
+            }
+            if (head_.type == PacketType::INVALID) {
+                Fail("Unknown IPC packet type");
+                return Packet{};
+            }
         }
-    }
 
-    Packet packet = GetPayLoad(head_);
-    // 如果 Packet 解析成功则重置 head，下一次接收到数据后解析包头
-    if (packet.GetType() != PacketType::INVALID) {
-        packet.SetOrderId(head_.orderId);
-        packet.SetGroupSequence(head_.groupSequence);
-        head_.type = PacketType::INVALID;
+        Packet packet = GetPayLoad(head_);
+        if (packet.GetType() != PacketType::INVALID) {
+            packet.SetOrderId(head_.orderId);
+            packet.SetGroupSequence(head_.groupSequence);
+        }
+        // 完整载荷已解析或已丢弃时，继续读取下一个包头。
+        if (packet.GetType() != PacketType::INVALID || discardPacket_) {
+            head_.type = PacketType::INVALID;
+        }
+        if (!discardPacket_) {
+            return packet;
+        }
+        discardPacket_ = false;
     }
-
-    return packet;
 }
 
 } // namespace Sanitizer

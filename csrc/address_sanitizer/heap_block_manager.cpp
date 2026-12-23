@@ -20,6 +20,7 @@
 #include "core/framework/utility/log.h"
 
 #include "heap_block_manager.h"
+#include <utility>
 
 namespace Sanitizer {
 
@@ -89,12 +90,23 @@ bool HeapBlockManager::AddHeapBlock(const MemOpRecord &record)
     return (this->*(it->second))(record);
 }
 
+std::shared_ptr<const std::string> HeapBlockManager::GetAllocationBacktrace(const char *backtrace)
+{
+    if (backtrace == nullptr || backtrace[0] == '\0') {
+        return {};
+    }
+    if (lastAllocationBacktrace_ == nullptr || *lastAllocationBacktrace_ != backtrace) {
+        lastAllocationBacktrace_ = std::make_shared<const std::string>(backtrace);
+    }
+    return lastAllocationBacktrace_;
+}
+
 bool HeapBlockManager::AddRtDfxBlock(const MemOpRecord &record)
 {
     uint64_t addr = record.dstAddr;
     uint64_t size = record.memSize;
     MemInfoSrc infoSrc = record.infoSrc;
-    HeapBlock block(record);
+    HeapBlock block(record, GetAllocationBacktrace(record.backtrace));
     // EXTRA 级别的信息是由 adump 上报的 dfx 信息，dfx 信息可能会与 runtime 信息冲突，
     // 因此采用单独的 heap block 表进行保存
     HeapBlocks &heapBlocks = this->GetHeapBlocks(record.infoSrc);
@@ -114,7 +126,7 @@ bool HeapBlockManager::AddByPassBlock(const MemOpRecord &record)
     uint64_t addr = record.dstAddr;
     uint64_t size = record.memSize;
     MemInfoSrc infoSrc = record.infoSrc;
-    HeapBlock block(record);
+    HeapBlock block(record, GetAllocationBacktrace(record.backtrace));
 
     auto processHeapBlock = [=](HeapBlocks& heapMap) {
         if (heapMap.find(addr) == heapMap.cend()) {
@@ -140,7 +152,7 @@ bool HeapBlockManager::AddMstxHeapBlock(const MemOpRecord &record)
         SAN_INFO_LOG("Heap double malloc. serialNo:%lu, addr:0x%lx, size:%lu", record.serialNo, addr, size);
         return false;
     }
-    HeapBlock block(record);
+    HeapBlock block(record, GetAllocationBacktrace(record.backtrace));
     for (const auto &bk : heapBlocks_) {
         if (IsAddrInRange(block, bk.second.addr, bk.second.len)) {
             mstxHeapBlocks_[addr] = block;
@@ -165,12 +177,13 @@ bool HeapBlockManager::AddMstxRegionBlock(const MemOpRecord &record)
     }
     SAN_INFO_LOG("Add region block, serialNo:%lu, memInfoSrc:%u, addr:0x%lx, size:%lu",
         record.serialNo, static_cast<uint32_t>(record.infoSrc), record.dstAddr, record.memSize);
-    HeapBlock block(record);
+    HeapBlock block(record, GetAllocationBacktrace(record.backtrace));
     mstxRegionBlocks_[rootAddr].push_back(block);
     return rootAddr == 0UL || !it->second.isInvalid;
 }
 
-ErrorMsg HeapBlockManager::FreeHeapBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg HeapBlockManager::FreeHeapBlock(const MemOpRecord &record, uint64_t &size,
+    HeapBlock *releasedBlock)
 {
     HeapType heapType = GetHeapType(record);
     if (heapType == HeapType::INVALID) {
@@ -181,7 +194,7 @@ ErrorMsg HeapBlockManager::FreeHeapBlock(const MemOpRecord &record, uint64_t &si
         SAN_ERROR_LOG("HeapType %u is not found in heapFreeMap", static_cast<uint32_t>(heapType));
         return {};
     }
-    return (this->*(it->second))(record, size);
+    return (this->*(it->second))(record, size, releasedBlock);
 }
 
 bool IsRealMalloc(MemInfoSrc infoSrc)
@@ -210,7 +223,8 @@ void HeapBlockManager::DeleteMstxInfo(const MemOpRecord &record, uint64_t freeSi
     }
 }
 
-ErrorMsg HeapBlockManager::FreeRtDfxBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg HeapBlockManager::FreeRtDfxBlock(const MemOpRecord &record, uint64_t &size,
+    HeapBlock *releasedBlock)
 {
     ErrorMsg msg;
     MemInfoSrc infoSrc = record.infoSrc;
@@ -227,11 +241,15 @@ ErrorMsg HeapBlockManager::FreeRtDfxBlock(const MemOpRecord &record, uint64_t &s
     DeleteMstxInfo(record, size);
     SAN_INFO_LOG("Free heap block. serialNo:%lu, memInfoSrc:%s, addr:0x%lx, size:%lu",
         record.serialNo, MemInfoSrcToString(infoSrc).c_str(), addr, it->second.len);
+    if (releasedBlock != nullptr) {
+        *releasedBlock = std::move(it->second);
+    }
     heapBlocks.erase(it);
     return msg;
 }
 
-ErrorMsg HeapBlockManager::FreeByPassBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg HeapBlockManager::FreeByPassBlock(const MemOpRecord &record, uint64_t &size,
+    HeapBlock *releasedBlock)
 {
     ErrorMsg msg;
     MemInfoSrc infoSrc = record.infoSrc;
@@ -248,12 +266,16 @@ ErrorMsg HeapBlockManager::FreeByPassBlock(const MemOpRecord &record, uint64_t &
     size = rtIt->second.len;
     SAN_INFO_LOG("Free heap block. serialNo:%lu, memInfoSrc:%s, addr:0x%lx, rtSize:%lu, dfxSize:%lu",
         record.serialNo, MemInfoSrcToString(infoSrc).c_str(), addr, rtIt->second.len, dfxIt->second.len);
+    if (releasedBlock != nullptr) {
+        *releasedBlock = std::move(rtIt->second);
+    }
     heapBlocks_.erase(rtIt);
     heapBlocksForDfx_.erase(dfxIt);
     return msg;
 }
 
-ErrorMsg HeapBlockManager::FreeMstxHeapBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg HeapBlockManager::FreeMstxHeapBlock(const MemOpRecord &record, uint64_t &size,
+    HeapBlock *releasedBlock)
 {
     ErrorMsg msg;
     uint64_t addr = record.dstAddr;
@@ -266,23 +288,29 @@ ErrorMsg HeapBlockManager::FreeMstxHeapBlock(const MemOpRecord &record, uint64_t
     }
     SAN_INFO_LOG("Mstx free heap block. addr: 0x%lx", addr);
     size = it->second.len;
+    if (releasedBlock != nullptr) {
+        *releasedBlock = std::move(it->second);
+    }
     /// heap如果提前被register, 则对应的region要删除
     mstxHeapBlocks_.erase(it);
     mstxRegionBlocks_.erase(addr);
     return msg;
 }
 
-ErrorMsg HeapBlockManager::FreeMstxRegionBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg HeapBlockManager::FreeMstxRegionBlock(const MemOpRecord &record, uint64_t &size,
+    HeapBlock *releasedBlock)
 {
     ErrorMsg msg;
     uint64_t addr = record.dstAddr;
-    HeapBlock block(record);
     for (auto &pair : mstxRegionBlocks_) {
         auto &regionsVec = pair.second;
         for (auto it = regionsVec.rbegin(); it != regionsVec.rend();) {
             if (it->addr == addr) {
                 size = it->len;
                 SAN_INFO_LOG("Mstx free region block. serialNo:%lu, addr:0x%lx", record.serialNo, addr);
+                if (releasedBlock != nullptr) {
+                    *releasedBlock = std::move(*it);
+                }
                 regionsVec.erase(std::next(it).base());
                 return msg;
             } else {
@@ -308,6 +336,7 @@ ErrorMsgList HeapBlockManager::DoLeakCheck(void) const
         msg.auxData.fileName = std::string(block.second.fileName);
         msg.auxData.lineNo = block.second.lineNo;
         msg.auxData.serialNo = block.second.serialNo;
+        msg.auxData.backtrace = block.second.GetBacktrace();
         msgs.emplace_back(std::move(msg));
     }
     return msgs;

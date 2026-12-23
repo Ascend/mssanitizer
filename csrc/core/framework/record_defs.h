@@ -2319,6 +2319,7 @@ struct MemOpRecord {
     bool isSimt;
     RecordType recordType;
     GMAddrOutOfBoundRecord gmAddrOutOfBoundsRecord;
+    char const *backtrace; // 仅供 Host 侧使用，指向持有者保存的调用栈
 
     MemOpRecord() = default;
 
@@ -2327,7 +2328,7 @@ struct MemOpRecord {
         srcSpace{}, dstSpace{}, memSize(record.memSize), lineNo{}, fileName{}, blockType{}, pc{},
         infoSrc{record.infoSrc}, infoDesc{record.infoDesc}, side{}, paramsNo{record.paramsNo},
         rootAddr{record.rootAddr}, mainScalarPc{}, ignoreIllegalCheck{}, isSimt{},
-        recordType{INVALID_RECORD_TYPE}
+        recordType{INVALID_RECORD_TYPE}, backtrace{}
     {}
 };
 

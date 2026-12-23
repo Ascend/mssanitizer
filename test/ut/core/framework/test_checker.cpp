@@ -197,6 +197,8 @@ public:
     void Do(const SanitizerRecord &record, const std::vector<SanEvent> &events) override {
         records.push_back(record);
         consumedEvents.emplace_back(events);
+        backtraces.emplace_back(record.version == RecordVersion::MEMORY_RECORD &&
+            record.payload.memoryRecord.backtrace != nullptr ? record.payload.memoryRecord.backtrace : "");
     }
 
     bool CheckRecordBeforeProcess(const SanitizerRecord &) override {
@@ -209,6 +211,7 @@ public:
 
     std::vector<SanitizerRecord> records;
     std::vector<std::vector<SanEvent>> consumedEvents;
+    std::vector<std::string> backtraces;
     size_t checkRecordCount = 0;
     bool allowProcess = true;
     bool initCheckDisabled = false;
@@ -1150,6 +1153,31 @@ TEST(Checker, incomplete_record_disables_race_sync_and_initcheck) {
         EXPECT_EQ(registerChecker->records.size(), 2U);
         EXPECT_EQ(raceChecker->records.empty(), incomplete);
         EXPECT_EQ(syncChecker->records.empty(), incomplete);
+    }
+}
+
+TEST(Checker, host_backtrace_expect_owned_copy_until_async_consumption)
+{
+    for (bool batch : {false, true}) {
+        auto [memChecker, raceChecker, syncChecker] = MakeRecordingSanitizers();
+        auto checker = MakeRecordingChecker(memChecker, raceChecker, syncChecker);
+        std::string stack = "/tmp/app(main+0x10) [0x1234]";
+        const std::string expected = stack;
+        auto record = MakeMemoryRecord();
+        record.payload.memoryRecord.backtrace = stack.c_str();
+        if (batch) {
+            checker->Do(std::vector<SanitizerRecord>{record});
+        } else {
+            checker->Do(record);
+        }
+        // 消费线程等待 finish；在此期间覆盖原始栈存储。
+        std::fill(stack.begin(), stack.end(), 'x');
+        checker->Do(MakeKernelFinishRecord());
+        checker->Finish();
+        for (const auto &consumer : {memChecker, raceChecker, syncChecker}) {
+            ASSERT_EQ(consumer->backtraces.size(), 2U);
+            EXPECT_EQ(consumer->backtraces.front(), expected);
+        }
     }
 }
 

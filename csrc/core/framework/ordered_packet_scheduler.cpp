@@ -338,7 +338,8 @@ private:
             // 原始 block 尚未解析，按可能包含远端访问的一批记录保护，不标记为状态更新
             access = true;
             break;
-        case PacketType::SANITIZER_RECORD: {
+        case PacketType::SANITIZER_RECORD:
+        case PacketType::HOST_MEMORY_RECORD: {
             const auto &record = packet.GetPayload().sanitizerRecord;
             if (record.version == RecordVersion::MEMORY_RECORD) {
                 ClassifyMemory(record.payload.memoryRecord.type, record.payload.memoryRecord.infoSrc, access, update);

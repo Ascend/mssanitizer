@@ -24,10 +24,16 @@
 #include <algorithm>
 #include <cstring>
 #include <unistd.h>
+#ifdef __linux__
+#include <execinfo.h>
+#include <dlfcn.h>
+#include <link.h>
+#endif
 
 #include "config.h"
 #include "protocol.h"
 #include "record_defs.h"
+#include "host_backtrace.h"
 #include "platform_config.h"
 #include "utility/serializer.h"
 #include "utility/ustring.h"
@@ -238,31 +244,159 @@ bool HookReport::ReportStore(const ReportAddrInfo &addrInfo)
     return ReportMemOp(record);
 }
 
+bool HookReport::ReportLoad(const ReportAddrInfo &addrInfo, const std::string &backtrace)
+{
+    return ReportMemOp(CreateRecord(MemOpType::LOAD, addrInfo), backtrace);
+}
+
+bool HookReport::ReportStore(const ReportAddrInfo &addrInfo, const std::string &backtrace)
+{
+    return ReportMemOp(CreateRecord(MemOpType::STORE, addrInfo), backtrace);
+}
+
+std::string HookReport::CaptureBacktrace() const
+{
+    return client_ == nullptr ? std::string{} : CreateBacktracePayload();
+}
+
 bool HookReport::ReportMemOp(MemOpRecord const &record)
 {
     if (client_ == nullptr) {
         std::cout << "Client is NULL" << std::endl;
         return false;
     }
+    return ReportMemOp(record, CreateBacktracePayload());
+}
 
-    PacketHead head {PacketType::SANITIZER_RECORD};
+#ifdef __linux__
+namespace {
+
+bool IsInternalHookFrame(const Dl_info &info, const link_map *mapping, const link_map *selfMapping)
+{
+    if (info.dli_sname != nullptr) {
+        constexpr char const *hookReportPrefix = "_ZN9Sanitizer10HookReport";
+        constexpr char const *hookReportConstPrefix = "_ZNK9Sanitizer10HookReport";
+        return std::strncmp(info.dli_sname, hookReportPrefix, std::strlen(hookReportPrefix)) == 0 ||
+            std::strncmp(info.dli_sname, hookReportConstPrefix, std::strlen(hookReportConstPrefix)) == 0;
+    }
+    return selfMapping != nullptr && selfMapping->l_name[0] != '\0' && mapping == selfMapping;
+}
+
+} // namespace
+#endif
+
+std::string HookReport::CreateBacktracePayload(void)
+{
+#ifdef __linux__
+    constexpr int maxFrames = 16;
+    constexpr int captureDepth = 24;
+    void *frames[captureDepth];
+    const int depth = backtrace(frames, captureDepth);
+    Dl_info selfInfo{};
+    link_map *selfMapping = nullptr;
+    if (depth > 0) {
+        dladdr1(frames[0], &selfInfo, reinterpret_cast<void **>(&selfMapping), RTLD_DL_LINKMAP);
+    }
+    std::string payload;
+    link_map *lastMapping = nullptr;
+    std::unique_ptr<char, decltype(&std::free)> resolved(nullptr, &std::free);
+    bool skippingInternal = true;
+    int keptFrames = 0;
+    for (int i = 1; i < depth && keptFrames < maxFrames; ++i) {
+        Dl_info info{};
+        link_map *mapping = nullptr;
+        const bool found = dladdr1(frames[i], &info, reinterpret_cast<void **>(&mapping), RTLD_DL_LINKMAP) != 0 &&
+            mapping != nullptr;
+        if (skippingInternal) {
+            if (found && IsInternalHookFrame(info, mapping, selfMapping)) {
+                continue;
+            }
+            skippingInternal = false;
+        }
+        const auto returnPc = reinterpret_cast<uintptr_t>(frames[i]);
+        std::ostringstream frame;
+        frame << std::hex;
+        bool canSymbolize = false;
+        if (found && info.dli_fname != nullptr && info.dli_fname[0] != '\0') {
+            if (mapping != lastMapping) {
+                const char *elfPath = mapping->l_name[0] == '\0' ? "/proc/self/exe" : info.dli_fname;
+                const bool hasAbsolutePath = elfPath != nullptr && elfPath[0] == '/';
+                resolved.reset(hasAbsolutePath ? realpath(elfPath, nullptr) : nullptr);
+                lastMapping = mapping;
+            }
+            canSymbolize = resolved != nullptr;
+            frame << (canSymbolize ? resolved.get() : info.dli_fname) << '(';
+            if (info.dli_sname != nullptr) {
+                frame << info.dli_sname;
+            }
+            const auto symbolPc = info.dli_sname == nullptr ? static_cast<uintptr_t>(mapping->l_addr) :
+                reinterpret_cast<uintptr_t>(info.dli_saddr);
+            if (symbolPc != 0 || info.dli_sname != nullptr) {
+                const bool positive = returnPc >= symbolPc;
+                frame << (positive ? '+' : '-') << std::showbase
+                      << (positive ? returnPc - symbolPc : symbolPc - returnPc) << std::noshowbase;
+            }
+            frame << ") ";
+        }
+        frame << '[';
+        if (returnPc != 0) {
+            frame << "0x" << returnPc;
+        } else {
+            frame << "(nil)";
+        }
+        frame << ']';
+        if (canSymbolize) {
+            // l_addr 是加载偏移；ET_EXEC 为 0，PIE/共享库为运行时加载基址。
+            uint64_t pc = returnPc - mapping->l_addr;
+            if (pc != 0) {
+                --pc; // backtrace 返回调用后的地址，定位到调用指令所在行。
+            }
+            frame << '\t' << "0x" << pc;
+        }
+        std::string line = frame.str();
+        if (payload.size() + line.size() + 1 > MAX_HOST_BACKTRACE_SIZE) {
+            break;
+        }
+        payload += line + '\n';
+        ++keptFrames;
+    }
+    return payload;
+#else
+    return {};
+#endif
+}
+
+bool HookReport::ReportMemOp(MemOpRecord const &record, std::string const &backtrace)
+{
+    if (client_ == nullptr) {
+        std::cout << "Client is NULL" << std::endl;
+        return false;
+    }
+
+    PacketHead head {PacketType::HOST_MEMORY_RECORD};
     auto sanitizerRecord = SanitizerRecord {};
     sanitizerRecord.version = RecordVersion::MEMORY_RECORD;
     sanitizerRecord.payload.memoryRecord = record;
     sanitizerRecord.payload.memoryRecord.serialNo = serialNo_++;
-    return WriteOrdered(Serialize(head, sanitizerRecord));
+    sanitizerRecord.payload.memoryRecord.backtrace = nullptr;
+    if (backtrace.size() > MAX_HOST_BACKTRACE_SIZE) {
+        return false;
+    }
+    std::string payload = Serialize(sanitizerRecord) + backtrace;
+    return WriteOrdered(Serialize(head, static_cast<uint64_t>(payload.size())) + payload);
 }
 
 bool HookReport::Report(SanitizerRecord &sanitizerRecord)
 {
+    if (sanitizerRecord.version == RecordVersion::MEMORY_RECORD) {
+        return ReportMemOp(sanitizerRecord.payload.memoryRecord);
+    }
     if (client_ == nullptr) {
         std::cout << "Client is NULL" << std::endl;
         return false;
     }
     if (sanitizerRecord.version == RecordVersion::KERNEL_RECORD) {
         sanitizerRecord.payload.kernelRecord.serialNo = serialNo_++;
-    } else if (sanitizerRecord.version == RecordVersion::MEMORY_RECORD) {
-        sanitizerRecord.payload.memoryRecord.serialNo = serialNo_++;
     }
     PacketHead head {PacketType::SANITIZER_RECORD};
     return WriteOrdered(Serialize(head, sanitizerRecord));
@@ -315,11 +449,14 @@ bool HookReport::ReportBufferedMemOp(MemOpType opType, const ReportAddrInfo &add
     }
 
     /// 根据优先级规则更新当前采用的 MemInfoFrom
-    memInfoSrc_ = std::max(memInfoSrc_, memInfoSrc);
+    if (memInfoSrc < memInfoSrc_) {
+        return true;
+    }
+    memInfoSrc_ = memInfoSrc;
 
     /// 当前来源未确定则将记录缓存
     MemOpRecord record = CreateRecord(opType, addrInfo);
-    recordBuffer_.emplace_back(memInfoSrc, record);
+    recordBuffer_.push_back({record, client_ == nullptr ? std::string{} : CreateBacktracePayload()});
     return true;
 }
 
@@ -347,11 +484,8 @@ void HookReport::DetermineMemInfoSrc(void)
 
     /// emit all buffered records
     for (auto const &p : recordBuffer_) {
-        if (p.first == memInfoSrc_) {
-            SanitizerRecord record;
-            record.version = RecordVersion::MEMORY_RECORD;
-            record.payload.memoryRecord = p.second;
-            Report(record);
+        if (p.record.infoSrc == memInfoSrc_) {
+            ReportMemOp(p.record, p.backtrace);
         }
     }
 

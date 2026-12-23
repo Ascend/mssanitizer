@@ -62,6 +62,7 @@ namespace Sanitizer {
 
 void SetBasicMemInfo(MemOpRecord &record, const SanEvent &event)
 {
+    record.backtrace = nullptr;
     record.serialNo = event.serialNo;
     record.type = FormatConverter::AccessTypeToMemOpType(event.eventInfo.memInfo.opType);
     record.coreId = event.loc.coreId;
@@ -1012,8 +1013,9 @@ void AddressSanitizer::SummaryUnusedHeapCheck()
 {
     std::stringstream ss1;
     ErrorMsgList errNoUse = shadowMemory_->CheckUnusedHeap();
-    for (ErrorMsg error : errNoUse) {
-        ss1 << ReducedErrorMsg{error, {}, {}, {}} << std::endl;
+    HostBacktraceCache cache;
+    for (auto &error : errNoUse) {
+        PrintUnusedMem(ss1, ReducedErrorMsg{std::move(error), {}, {}, {}}, &cache) << std::endl;
     }
     UnusedHeap badHeap = shadowMemory_->GetUnusedHeap();
     if ((badHeap.blockNum > 0U) && (msgFunc_ != nullptr)) {
@@ -1036,9 +1038,10 @@ void AddressSanitizer::SummaryLeakCheck()
     std::stringstream ss;
     ss << "====== ERROR: LeakCheck: detected memory leaks" << std::endl << std::endl;
     uint64_t lenSum = 0U;
-    for (const auto &msg : msgs) {
-        ss << ReducedErrorMsg{msg, {}, {}, {}} << std::endl;
+    HostBacktraceCache cache;
+    for (auto &msg : msgs) {
         lenSum += msg.auxData.nBadBytes;
+        PrintMemLeak(ss, ReducedErrorMsg{std::move(msg), {}, {}, {}}, &cache) << std::endl;
     }
     ss << "====== SUMMARY: " << lenSum << " byte(s) leaked in " << msgs.size() << " allocation(s)" << std::endl;
     if (msgFunc_ != nullptr) {

@@ -279,6 +279,9 @@ void Checker::ConsumeRecordThread(uint8_t consumeId, const std::thread::id &root
         producerCv_.notify_all();
         switch (args.eventType) {
         case BroadcastEvent::SANITIZER_RECORD_ARRIVED:
+            if (args.record.version == RecordVersion::MEMORY_RECORD) {
+                args.record.payload.memoryRecord.backtrace = args.backtrace.empty() ? nullptr : args.backtrace.c_str();
+            }
             ConsumeRecord(consumeId, args.record, args.event, removedPathwayEventCount);
             break;
         case BroadcastEvent::KERNEL_BLOCK_ARRIVED: {
@@ -591,6 +594,9 @@ void Checker::Do(const SanitizerRecord &record)
             WorkArgs workargs{};
             workargs.eventType = BroadcastEvent::SANITIZER_RECORD_ARRIVED;
             workargs.record = record;
+            if (record.version == RecordVersion::MEMORY_RECORD && record.payload.memoryRecord.backtrace != nullptr) {
+                workargs.backtrace = record.payload.memoryRecord.backtrace;
+            }
             workargs.event = canMoveEvent ? std::move(events) : events;
             EnqueueWork(i, std::move(workargs));
         }
@@ -626,6 +632,14 @@ void Checker::Do(const SanitizerRecord &record)
 
 void Checker::Do(std::vector<SanitizerRecord> records) {
     if (records.empty()) {
+        return;
+    }
+    if (std::any_of(records.begin(), records.end(), [](const SanitizerRecord &record) {
+        return record.version == RecordVersion::MEMORY_RECORD && record.payload.memoryRecord.backtrace != nullptr;
+    })) {
+        for (const auto &record : records) {
+            Do(record);
+        }
         return;
     }
     // 与本提交前的同步语义保持一致：批量以 KERNEL_FINISH 结尾时，等解析、分发与该 kernel 的

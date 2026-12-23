@@ -70,6 +70,9 @@ public:
     bool ReportMemcpy(const ReportAddrInfo &addrInfo, uint64_t srcAddr);
     bool ReportLoad(const ReportAddrInfo &addrInfo);
     bool ReportStore(const ReportAddrInfo &addrInfo);
+    bool ReportLoad(const ReportAddrInfo &addrInfo, const std::string &backtrace);
+    bool ReportStore(const ReportAddrInfo &addrInfo, const std::string &backtrace);
+    std::string CaptureBacktrace() const;
     bool ReportKernelBinary(std::vector<char> const &binary);
     bool ReportLogString(std::string const &logString);
 
@@ -89,8 +92,15 @@ private:
     HookReport(void);
     // 本进程的 HookReport 连接按发送顺序给每个完整业务包编号。
     bool WriteOrdered(std::string message);
+    static std::string CreateBacktracePayload(void);
+    bool ReportMemOp(MemOpRecord const &record, std::string const &backtrace);
     // 来源未确定时缓存、确定后直接上报的公共流程。
     bool ReportBufferedMemOp(MemOpType opType, const ReportAddrInfo &addrInfo, MemInfoSrc memInfoSrc);
+
+    struct BufferedRecord {
+        MemOpRecord record;
+        std::string backtrace;
+    };
 
 private:
     std::unique_ptr<CommunicationClient> client_;
@@ -101,7 +111,7 @@ private:
     MemInfoSrc memInfoSrc_;
     DeviceType deviceType_ = DeviceType::INVALID;
     uint32_t blockDim_ = 0U;
-    std::vector<std::pair<MemInfoSrc, MemOpRecord>> recordBuffer_;
+    std::vector<BufferedRecord> recordBuffer_;
     KernelInfo kernelInfo_{};
     CheckParmsInfo checkParms_{};
     uint64_t serialNo_ = 0;

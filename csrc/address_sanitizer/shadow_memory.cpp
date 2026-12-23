@@ -117,16 +117,16 @@ bool ShadowMemory::AddHeapBlock(const MemOpRecord &record)
     }
 }
 
-ErrorMsg ShadowMemory::FreeHeapBlock(const MemOpRecord &record, uint64_t &size)
+ErrorMsg ShadowMemory::FreeHeapBlock(const MemOpRecord &record, uint64_t &size, HeapBlock *releasedBlock)
 {
     if (record.infoSrc == MemInfoSrc::BYPASS) {
-        return heapBlockManagerBypass_.FreeHeapBlock(record, size);
+        return heapBlockManagerBypass_.FreeHeapBlock(record, size, releasedBlock);
     } else {
-        return heapBlockManager_.FreeHeapBlock(record, size);
+        return heapBlockManager_.FreeHeapBlock(record, size, releasedBlock);
     }
 }
 
-ErrorMsg ShadowMemory::CheckUnusedMem(uint64_t addr, uint64_t size)
+ErrorMsg ShadowMemory::CheckUnusedMem(const HeapBlock &block)
 {
     ErrorMsg errMsg;
     uint64_t nBadBytesForNoUse = 0U;
@@ -136,7 +136,7 @@ ErrorMsg ShadowMemory::CheckUnusedMem(uint64_t addr, uint64_t size)
         return errMsg;
     }
 
-    Range1D range = memmap->GetRange(addr, size);
+    Range1D range = memmap->GetRange(block.addr, block.len);
     uint64_t unifiedSize = 1UL;
     for (Range1D::Iterator it = range.Begin(); it < range.End(); it += unifiedSize) {
         Range1D unifiedRange = range.UnifiedRangeAfter(it);
@@ -149,13 +149,11 @@ ErrorMsg ShadowMemory::CheckUnusedMem(uint64_t addr, uint64_t size)
     if (nBadBytesForNoUse > 0U) {
         unusedHeap_.bytesNotUse += nBadBytesForNoUse;
         unusedHeap_.blockNum++;
-        errMsg = MakeBadBytesMsg(MemErrorType::MEM_UNUSED, AddressSpace::GM, addr, nBadBytesForNoUse);
-        auto const &heapBlocks = heapBlockManager_.GetHeapBlocks();
-        auto blkIt = heapBlocks.find(addr);
-        if (blkIt != heapBlocks.end()) {
-            errMsg.auxData.fileName = blkIt->second.fileName;
-            errMsg.auxData.lineNo = blkIt->second.lineNo;
-        }
+        errMsg = MakeBadBytesMsg(MemErrorType::MEM_UNUSED, AddressSpace::GM, block.addr, nBadBytesForNoUse);
+        errMsg.auxData.fileName = block.fileName;
+        errMsg.auxData.lineNo = block.lineNo;
+        errMsg.auxData.serialNo = block.serialNo;
+        errMsg.auxData.backtrace = block.GetBacktrace();
     }
     return errMsg;
 }
@@ -165,7 +163,7 @@ ErrorMsgList ShadowMemory::CheckUnusedHeap()
     ErrorMsgList errMsgList;
     auto const &heapBlocks = heapBlockManager_.GetHeapBlocks();
     for (const auto &it : heapBlocks) {
-        ErrorMsg errMsg = CheckUnusedMem(it.second.addr, it.second.len);
+        ErrorMsg errMsg = CheckUnusedMem(it.second);
         if (errMsg.isError) {
             errMsg.auxData.serialNo = it.second.serialNo;
             errMsgList.emplace_back(errMsg);
