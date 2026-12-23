@@ -27,7 +27,7 @@ set(BISHENG_COMPILER_OPTIONS -g --cce-enable-sanitizer)
     - -g
     - --cce-enable-sanitizer或--sanitizer
 
-    编辑样例工程目录下的“CMakeLists.txt”文件，参考核函数开发和运行验证的完整样例。根据实际部署的NPU硬件架构选择对应的 `npu-arch` 参数，例如Ascend 950PR&950DT系列产品需改为`dav-3510`。本样例参数值`dav-2201`适用于Atlas A2/A3系列产品。
+    编辑样例工程目录下的“CMakeLists.txt”文件，参考核函数开发和运行验证的完整样例。根据实际部署的NPU硬件架构选择对应的 `npu-arch` 参数，例如Ascend 950PR&950DT系列产品需改为`dav-3510`，Ascend 960DT系列产品需改为`dav-9201`（使用`cce-aicore-arch`参数时对应`dav-920r1`）。本样例参数值`dav-2201`适用于Atlas A2/A3系列产品。
 
     ```cmake
     target_compile_options(add PRIVATE

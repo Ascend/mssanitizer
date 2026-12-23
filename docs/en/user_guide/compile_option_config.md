@@ -27,7 +27,7 @@ set(BISHENG_COMPILER_OPTIONS -g --cce-enable-sanitizer)
     - `-g`
     - `--cce-enable-sanitizer` or `--sanitizer`
 
-    Edit the `CMakeLists.txt` file in the sample project directory by referring to the complete sample of kernel function development and running verification. Select the `npu-arch` parameter based on the NPU hardware architecture deployed. For example, for Atlas 950PR/950DT products, change it to `dav-3510`. The `dav-2201` parameter value in this sample applies to Ascend A2/A3 products.
+    Edit the `CMakeLists.txt` file in the sample project directory by referring to the complete sample of kernel function development and running verification. Select the `npu-arch` parameter based on the NPU hardware architecture deployed. For example, for Atlas 950PR/950DT products, change it to `dav-3510`, and for Ascend 960DT products, change it to `dav-9201` (`dav-920r1` when the `cce-aicore-arch` parameter is used). The `dav-2201` parameter value in this sample applies to Ascend A2/A3 products.
 
     ```cmake
     target_compile_options(add PRIVATE

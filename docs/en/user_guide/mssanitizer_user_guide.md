@@ -13,6 +13,8 @@ MindStudio Sanitizer (an exception check tool, msSanitizer) is a tool based on A
 | Uninitialization check| The tool helps users locate dirty data read problems that may be caused by uninitialized memory.                                                                 |
 | Synchronization check  | The tool helps users locate synchronization failures in subsequent operators due to unpaired synchronization instructions in the preceding operators.                                                        |
 
+Among them, memory check and race check are currently supported on Ascend 960DT series products in single-card scenarios.
+
 ---
 
 ## 2. Quick Reference
@@ -140,7 +142,7 @@ For details, see section "Detecting Triton Operators" in [Basic Cases](../best_p
 
 ## 5. (Optional) Configuring Operator Compilation Options
 
-You can determine whether to modify the compilation options and recompile the operator as required. The details of the two scenarios are as follows.
+You can determine whether to modify the compilation options and recompile the operator as required. On Ascend 960DT series products, memory check and race check support full dynamic binary instrumentation, so full check is available without modifying the compilation options. The details of the two scenarios are as follows.
 
 ### 5.1 Modification Not Required (Quick Identification)
 
