@@ -185,15 +185,16 @@ make -j$(nproc)
 1. 下载卸载脚本（需要联网环境）：
 
    ```bash
-   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.0.0/ms_install.py
+   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.3.0/ms_install.py
    ```
 
    > [!NOTE]
    >
-   > 若环境不允许联网，请先在可联网的环境下载该脚本后拷贝到目标设备。若执行命令无响应或出现连接失败、SSL证书错误等问题，请参见[FAQ](https://www.hiascend.com/developer/blog/details/02176213671719317003)。
+   > - 若环境不允许联网，请先在可联网的环境下载该脚本后拷贝到目标设备。若执行命令无响应或出现连接失败、SSL证书错误等问题，请参见[FAQ](https://www.hiascend.com/developer/blog/details/02176213671719317003)。
+   > - 脚本内版本号需根据实际情况进行替换。
 
 2. 执行卸载：
 
    ```bash
-   python ms_install.py uninstall {tools_name}
+   python3 ms_install.py uninstall {tools_name}
    ```

@@ -39,10 +39,32 @@
 - 在[操作步骤](#11-操作步骤)之前，需要在Add算子中构造一个非法读写的场景，将DataCopy内存拷贝长度从TILE_LENGTH改为2 * TILE_LENGTH，此时最后一次拷贝会发生内存读写越界。
 - 根据检测工具输出的报告，可以发现在**add.asc**的81行对GM存在480字节的非法写操作，与我们构造的异常场景对应。
 
+    ```output
+    ====== ERROR: illegal write of size 480
+    ====== at 0x12c0c0046e00 on GM in "add_custom(unsigned char*, unsigned char*, unsigned char*, AddCustomTilingData, unsigned char*)"
+    ====== in block aiv(7) on device 0
+    ====== code in pc current 0x24c4 (serialNo:32800)
+    ====== #0 basic_api_tque_add/add.asc:81:9
+    ====== #1 basic_api_tque_add/add.asc:54:13
+    ====== #2 basic_api_tque_add/add.asc:101:8
+    ```
+
 ### 1.3 竞争检测示例说明
 
 - 在[操作步骤](#11-操作步骤)之前，需要在Add算子中构造一个核间竞争的场景，将DataCopy内存拷贝长度从TILE_LENGTH改为2 * TILE_LENGTH，此时会在GM内存上存在核间竞争。
 - 根据检测工具输出的报告，可以发现在**add.asc**的81行，AIV的0核和1核存在核间竞争，符合我们构造的异常场景。
+
+    ```output
+    ====== ERROR: Potential WAW hazard detected at GM in "add_custom(unsigned char*, unsigned char*, unsigned char*, AddCustomTilingData, unsigned char*)":
+    ====== PIPE_MTE3 Write at WAW()+0x12c0c0038e00 in block 0 (aiv) on device 0 at pc current 0x24c4 (serialNo:284)
+    ====== #0 basic_api_tque_add/add.asc:81:9
+    ====== #1 basic_api_tque_add/add.asc:54:13
+    ====== #2 basic_api_tque_add/add.asc:101:8
+    ====== PIPE_MTE3 Write at WAW()+0x12c0c0039000 in block 1 (aiv) on device 0 at pc current 0x24c4 (serialNo:312)
+    ====== #0 basic_api_tque_add/add.asc:81:9
+    ====== #1 basic_api_tque_add/add.asc:54:13
+    ====== #2 basic_api_tque_add/add.asc:101:8
+    ```
 
 ## 2. 检测API调用的单算子
 
@@ -147,15 +169,15 @@
     )
     ```
 
-    增加--cce-enable-sanitizer或--sanitizer选项代表使能异常检测，两个选项完全等价，可随意使用其一。
+    增加`--cce-enable-sanitizer`或`--sanitizer`选项代表使能异常检测，两个选项完全等价，可随意使用其一。
 
-    增加-g选项使编译器生成定位信息，将会在异常报告输出时打印异常发生的具体位置（文件名、行号以及调用栈等信息）。
+    增加`-g`选项使编译器生成定位信息，将会在异常报告输出时打印异常发生的具体位置（文件名、行号以及调用栈等信息）。
 
     > [!NOTE]
     >
-    > - --cce-enable-sanitizer和-O0同时开启的情况下，需要增加编译选项 --cce-ignore-always-inline=false。
+    > - `--cce-enable-sanitizer`和`-O0`同时开启的情况下，需要增加编译选项`--cce-ignore-always-inline=false`。
     > - 添加-g编译选项会在生成的二进制文件中附带调试信息，建议限制带有调试信息的用户程序的访问权限，确保只有授权人员可以访问该二进制文件。
-    > - 增加--cce-enable-sanitizer编译选项生成的算子二进制，需与msSanitizer工具配套使用。不建议单独使用该二进制，单独使用可能会导致不可预见的问题。
+    > - 增加`--cce-enable-sanitizer`编译选项生成的算子二进制，需与msSanitizer工具配套使用。不建议单独使用该二进制，单独使用可能会导致不可预见的问题。
     > - 因**llvm-symbolizer**开源软件限制，调用栈的异常信息可能会获取失败。此时，用户可再次执行检测命令，就可以获取调用栈的异常信息。
 
 3. 执行以下命令，编译算子并生成动态库。
@@ -169,15 +191,19 @@
 
     编译完成后，在build目录下生成`libascendc_kernels.so`和`libascendc_ops.so`。
 
-4. 启动msSanitizer工具拉起Python程序，进行异常检测，异常检测功能的开启原则请参见《[MindStudio Sanitizer 使用指南](../user_guide/mssanitizer_user_guide.md)》中的“检测功能组合规则”。
+4. 启动msSanitizer工具拉起Python程序，进行异常检测，异常检测功能的开启原则请参见《[MindStudio Sanitizer 使用指南](../user_guide/mssanitizer_user_guide.md#73-检测功能组合规则)》中的“检测功能组合规则”。
 5. 参考《[MindStudio Sanitizer 使用指南](../user_guide/mssanitizer_user_guide.md)》中的“内存检测>内存异常报告解析”、“竞争检测>竞争异常报告解析”及“未初始化检测>未初始化异常报告解析”分析异常行为。
+
+    ```shell
+    mssanitizer --tool=memcheck --log-level=error -- python add_custom_test.py # --log-level=error 只输出 ERROR 级别告警，防止 WARNING 级别刷屏影响使用
+    ```
 
 ## 4. 检测Triton算子
 
 ### 4.1 前提条件
 
 - 参考[triton-ascend仓](https://gitcode.com/Ascend/triton-ascend)，完成Triton及Triton-Ascend插件的安装和配置。
-- 打开以下环境变量，使能Triton算子异常检测功能：
+- 设置以下环境变量，使能Triton算子异常检测功能：
 
     ```sh
     # 开启异常检测
@@ -191,7 +217,7 @@
 
     若用户尚未准备Triton算子，可参考以下示例。本节将基于此示例来说明Triton算子的检测流程。
 
-    ```py
+    ```python
     # file name: sample.py
     import triton
     import triton.language as tl

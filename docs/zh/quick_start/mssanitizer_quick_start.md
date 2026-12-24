@@ -94,7 +94,7 @@ mssanitizer --tool=memcheck -- bash run.sh
 
 工具输出类似如下错误报告：
 
-```text
+```output
 ====== WARNING: out of bounds of size 256
 ======    at 0x12c0c0026000 on GM when writing data in AddCustom_ab1b6750d7f510985325b603cb06dc8b_0
 ======    in block aiv(1) on device 0
@@ -116,7 +116,7 @@ mssanitizer --tool=racecheck -- bash run.sh
 
 工具输出如下错误报告：
 
-```text
+```output
 ====== ERROR: Potential WAR hazard detected at UB in AddCustom_ab1b6750d7f510985325b603cb06dc8b_0 on device 0:
 ======    PIPE_MTE3 Read at WAR()+0x400 in block 0 (aiv) on device 0 at pc current 0x1e28 (serialNo:31)
 ======    #0 /usr/local/Ascend/ascend-toolkit/8.3.RC1/aarch64-linux/tikcpp/tikcfw/impl/dav_c220/kernel_operator_data_copy_impl.h:124:9
@@ -136,7 +136,7 @@ mssanitizer --tool=initcheck -- bash run.sh
 
 工具输出如下错误报告：
 
-```text
+```output
 ====== ERROR: uninitialized read of size 256
 ======    at 0x400 on UB in AddCustom_ab1b6750d7f510985325b603cb06dc8b_0
 ======    in block aiv(0-7) on device 3

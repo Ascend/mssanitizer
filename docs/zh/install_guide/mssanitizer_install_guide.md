@@ -1,6 +1,6 @@
 # msSanitizer安装指南
 
-<br>
+本文档介绍msSanitizer安装方式，涵盖在线安装、离线安装、源码安装三种方式以及安装后的验证、卸载与升级操作，适用于需要在昇腾NPU环境中安装或升级msSanitizer的用户。
 
 ## 1. 安装说明
 
@@ -31,7 +31,7 @@
 - 日常开发或使用已发布镜像，请参见《[MindStudio工具开发环境安装指导](https://gitcode.com/Ascend/msot/blob/master/docs/zh/common/dev_env_setup.md)》。
 - 需要从基础操作系统复现环境、执行源码构建验证或单元测试验证时，必须参考《[MindStudio统一构建镜像制作指南](https://gitcode.com/Ascend/msot/blob/master/docs/zh/common/docker_image_build_guide.md)》，从openEuler基础镜像现场构建环境镜像。
 
-本文档后续的源码编译和单元测试命令，均在上述指定镜像容器或现场构建的环境镜像的容器中执行，CANN软件包版本、GCC版本和 Python版本以统一镜像制作指南为准，本仓库不重复维护。
+本文档后续的源码编译和单元测试命令，均在上述指定镜像容器或现场构建的环境镜像的容器中执行，CANN软件包版本、GCC版本和Python版本以统一镜像制作指南为准，本仓库不重复维护。
 
 镜像构建完成后，必须使用统一镜像制作指南第7章给出的`ctr_in.py`命令，在交互式终端中启动并进入容器。不得使用普通`docker run`创建容器，也不得使用`docker exec <容器名> bash -c '<命令>'`替代交互式环境；否则可能跳过Python、GCC和CANN环境初始化。
 
@@ -71,12 +71,13 @@ python3 build.py test
 执行以下命令确保 run 包具备可执行权限：
 
 ```bash
+cd ~/mssanitizer/artifacts
 chmod +x mindstudio-sanitizer_*.run
 ```
 
 ##### 2.3.4.2 安装
 
-将 run 包拷贝到运行环境中（本机安装无需拷贝），执行如下安装操作：
+将run包拷贝到运行环境中（本机安装无需拷贝），执行如下安装操作：
 
 ```shell
 ./mindstudio-sanitizer_*.run --run
@@ -88,7 +89,7 @@ chmod +x mindstudio-sanitizer_*.run
 >
 > 安装路径说明
 >
-> 若环境中已配置 `ASCEND_HOME_PATH` 环境变量，工具将安装至 `$ASCEND_HOME_PATH` 目录；否则，默认安装至 `$HOME/Ascend` 目录。如需指定自定义安装路径，请使用 `--install-path` 选项，例如：`./mindstudio-sanitizer_*.run --install-path=./xxx --run`，即可将该运行包安装至 `xxx` 目录。
+> 若环境中已配置 `ASCEND_HOME_PATH` 环境变量，工具将安装至 `$ASCEND_HOME_PATH` 目录；否则，默认安装至 `$HOME/Ascend` 目录。如需指定自定义安装路径，请使用 `--install-path` 选项，例如：`./mindstudio-sanitizer_*.run --install-path=./xxx --run`，即可将该run包安装至 `xxx` 目录。
 
 ## 3. 验证安装
 
@@ -109,21 +110,22 @@ mssanitizer --help
 1. 下载脚本。
 
    ```bash
-   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.2.0/ms_install.py
+   curl -O https://inst.obs.cn-north-4.myhuaweicloud.com/26.3.0/ms_install.py
    ```
 
    > [!NOTE]
    >
    > - 需要联网环境才能下载，若环境不允许联网或处于离线状态，请先在可联网的环境下载该脚本后拷贝到目标设备。
    > - 若执行命令无响应或出现连接失败、SSL证书错误等问题，请参见[FAQ](https://www.hiascend.com/developer/blog/details/02176213671719317003)。
+   > - 脚本内版本号需根据实际情况进行替换。
 
 2. 执行卸载。
 
    ```bash
-   python ms_install.py uninstall {tools_name}
+   python3 ms_install.py uninstall {tools_name}
    ```
 
-   其中{tools_name}配置为需卸载的工具名称，可通过`python ms_install.py help`命令查询，在打印信息中的Available Tools字段下显示工具名称。
+   其中`{tools_name}`配置为需卸载的工具名称，可通过`python3 ms_install.py help`命令查询，在打印信息中的Available Tools字段下显示工具名称。
 
    卸载成功打印如下信息：
 

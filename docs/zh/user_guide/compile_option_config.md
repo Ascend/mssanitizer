@@ -47,7 +47,7 @@ set(BISHENG_COMPILER_OPTIONS -g --cce-enable-sanitizer)
     > - 增加--cce-enable-sanitizer编译选项生成的算子二进制，需与msSanitizer工具配套使用。不建议单独使用该二进制，单独使用可能会导致不可预见的问题。
     > - 因**llvm-symbolizer**开源软件限制，调用栈的异常信息可能会获取失败。此时，用户可再次执行检测命令，就可以获取调用栈的异常信息。
 
-3. 启用msSanitizer检测工具时，需要加载NPU侧可执行文件_<kernel\_name>__npu，该文件的获取可参考《Ascend C算子开发指南》中的“Kernel直调算子开发 >[Kernel直调](https://www.hiascend.com/document/detail/zh/canncommercial/83RC1/opdevg/Ascendcopdevg/atlas_ascendc_10_0056.html)”章节。
+3. 启用msSanitizer检测工具时，需要加载NPU侧可执行文件_<kernel\_name>__npu，该文件的获取可参考《Ascend C算子开发指南》中的“Kernel直调算子开发 >[Kernel直调](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/guide/programming_guide/appendix/kernel_direct_call_from_sample.md)”章节。
 
 ## 3. msOpGen算子工程编译场景
 
@@ -93,5 +93,5 @@ export TRITON_ENABLE_SANITIZER=1
 完成上述编译选项配置后：
 
 1. 重新编译算子，确认编译过程无报错。
-2. 使用msSanitizer工具拉起算子进行检测，具体用法请参见《[MindStudio Sanitizer 使用指南](./mssanitizer_user_guide.md)》。
+2. 使用msSanitizer工具启动算子进行检测，具体用法请参见《[MindStudio Sanitizer 使用指南](./mssanitizer_user_guide.md)》。
 3. 若检测报告中的文件名和行号显示异常，请参见《[MindStudio Sanitizer 常见问题](../support/mssanitizer_faq.md)》。

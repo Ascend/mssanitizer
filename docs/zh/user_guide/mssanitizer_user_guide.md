@@ -1,6 +1,6 @@
 # MindStudio Sanitizer使用指南
 
-<br>
+本文档介绍MindStudio Sanitizer异常检测工具的使用方法，涵盖内存检测、竞争检测、未初始化检测和同步检测四个子功能、适用场景及命令参数参考，适用于开发算子时需要对算子异常进行检测的用户。
 
 ## 1. 功能概述
 
@@ -48,7 +48,7 @@ MindStudio Sanitizer（异常检测工具，msSanitizer）是一种基于AI处�
 | `--kernel-name` | 只检测指定名称的算子（支持模糊匹配） | `--kernel-name="add"` |
 | `--launch-skip` / `--launch-count` | 按匹配名称后的下发顺序选择检测窗口 | `--kernel-name=Range --launch-skip=2 --launch-count=3` |
 | `--block-id` | 只检测指定 block（单 block 调试模式） | `--block-id=0` |
-| `--full-backtrace=yes` | 显示 AscendC API 内的完整调用栈 | `--full-backtrace=yes` |
+| `--full-backtrace=yes` | 显示 Ascend C API 内的完整调用栈 | `--full-backtrace=yes` |
 
 > [!NOTE]
 >
@@ -58,7 +58,7 @@ MindStudio Sanitizer（异常检测工具，msSanitizer）是一种基于AI处�
 
 使用 msSanitizer 检测算子异常的标准流程如下：
 
-1. **选择适用场景**：根据您的开发环境确定运行方式，参见 [4. 适用场景](#4-适用场景)。
+1. **选择适用场景**：根据开发环境确定运行方式，参见 [4. 适用场景](#4-适用场景)。
 2. **配置编译选项（可选）**：如需全量检测和调用栈信息，需重新编译算子，参见 [5. 算子编译选项配置（可选）](#5-算子编译选项配置可选)。
 3. **运行检测**：使用 `mssanitizer` 命令启动检测，参见 [6. 检测功能详解](#6-检测功能详解) 及 [7. 命令与参数参考](#7-命令与参数参考)。
 4. **解读报告**：根据控制台输出的异常报告定位并修复问题，参见各子章节中的“异常报告解读”。
@@ -83,7 +83,8 @@ mssanitizer --kernel-name=Range --launch-skip=2 --launch-count=3 bash run_train.
 
 ### 4.1 Kernel直调场景
 
-如果您通过`<<<>>>`直接调用 Kernel 函数进行测试时，类似如下运行检测工具：
+如果
+通过`<<<>>>`直接调用 Kernel 函数进行测试时，类似如下运行检测工具：
 
 ```shell
 mssanitizer --tool=memcheck ./add_npu
@@ -91,7 +92,7 @@ mssanitizer --tool=memcheck ./add_npu
 
 > [!NOTE]
 >
-> 在`<<<>>>`自定义算子接入Ptorch场景时，默认使用内存池的方式管理GM内存，可能会导致越界检测结果不准确。因此，在检测前需要额外设置如下环境变量关闭内存池，从而获得更精确的检测结果。
+> 在`<<<>>>`自定义算子接入Pytorch场景时，默认使用内存池的方式管理GM内存，可能会导致越界检测结果不准确。因此，在检测前需要额外设置如下环境变量关闭内存池，从而获得更精确的检测结果。
 >
 > ```shell
 > export PYTORCH_NO_NPU_MEMORY_CACHING=1
@@ -212,7 +213,7 @@ mssanitizer --tool=memcheck ./add_npu
 >
 > - 当用户程序运行完成后，界面将会打印异常报告。
 > - 当用户使用PyTorch等框架接入算子时，框架内部可能会通过内存池管理GM内存，而内存池通常会一次性分配大量GM内存，并在运行过程中复用。此时，若用户对算子进行检测并记录GM上所有内存分配和释放的信息，会因为内存池的内存管理方式导致检测信息不准确。因此检测工具提供了手动上报GM内存分配信息的接口，方便用户在算子调用时手动上报该算子应当使用的GM内存范围，详细接口介绍请参见《[MindStudio Sanitizer对外接口使用说明](../api_reference/mssanitizer_api_reference.md)》中的sanitizerReportMalloc和sanitizerReportFree接口。
-> - msSanitizer工具也支持对Atlas A2系列产品的AllReduce、AllGather、ReduceScatter、AlltoAll接口及Atlas A3系列产品的AllGather、ReduceScatter、AlltoAllV接口进行非法读写的检测，具体介绍请参见《[Ascend C算子开发接口](https://www.hiascend.com/document/redirect/CannCommercialAscendCApi)》中的“高阶API > Hccl > Hccl Kernel侧接口”章节。
+> - msSanitizer工具也支持对Atlas A2系列产品的AllReduce、AllGather、ReduceScatter、AlltoAll接口及Atlas A3系列产品的AllGather、ReduceScatter、AlltoAllV接口进行非法读写的检测，具体介绍请参见《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Kernel/HCCL_usage.md)》中的“高阶API > HCCL > HCCL Kernel侧接口”章节。
 > - msSanitizer工具也支持对通算融合类算子的非法读写检测。
 > - 当前Ascend 950PR&950DT系列产品支持内存检测中GM/UB/L1/L0A/L0B/L0C，其他暂不支持。
 > - 当前在UB地址空间的内存检测默认使用物理上限作为可用空间。
@@ -225,7 +226,7 @@ mssanitizer --tool=memcheck ./add_npu
 
 非法读写异常信息的产生是由于算子程序中，通过读或写的方式访问了一块未分配的内存。此错误一般发生在GM或片上内存上，GM异常是由于GM分配的大小与实际算子程序中访问的范围不一致导致，而片上内存的异常是由于算子程序的访问范围超过硬件容量上限导致。
 
-```text
+```output
 ====== ERROR: illegal read of size 224  // 异常的基本信息，包含非法读写的类型以及被非法访问的字节数，非法读写包括read(非法读取)和write(非法写入)
 ======    at 0x12c0c0015000 on GM in add_custom_kernel  // 异常发生的内存位置信息，包含发生的核函数名、地址空间与内存地址，此处的内存地址指一次内存访问中的首地址
 ======    in block aiv(0) on device 0  // 异常代码对应Vector核的block索引
@@ -242,7 +243,7 @@ mssanitizer --tool=memcheck ./add_npu
 >
 > 不添加编译选项的情况下，异常报告将不会出现以下调用栈信息：
 >
-> ```text
+> ```output
 > ======    #0 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/impl/dav_c220/kernel_operator_data_copy_impl.h:58:9  // 以下为异常发生代码的调用栈，包含文件名、行号和列号
 > ======    #1 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:58:9
 > ======    #2 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:443:5
@@ -253,7 +254,7 @@ mssanitizer --tool=memcheck ./add_npu
 
 AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，算子运行就在这些AI Core上。这些AI Core会在计算过程中从GM上搬入或搬出数据。当没有显式地进行核间同步时，如果各个核之间访问的GM内存存在重叠并且至少有一个核对重叠地址进行写入时，则会发生多核踩踏问题。这里我们通过所有者的概念来保证多核之间不会发生踩踏问题，当一块内存被某一个核写入后，这块内存就由该核所有。当其他核对这块内存进行访问时就会产生out of bounds异常。
 
-```text
+```output
 ====== WARNING: out of bounds of size 256  // 异常的基本信息，包含发生踩踏的字节数
 ======    at 0x12c0c00150fc on GM when writing data in add_custom_kernel  // 异常发生的内存位置信息，包含发生的核函数名、地址空间与内存地址，此处的内存地址指一次内存访问中的首地址
 ======    in block aiv(9) on device 0  // 异常代码对应Vector核的block索引
@@ -270,7 +271,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 
 昇腾处理器上包含多种类型的内存，当通过DMA进行访问时，不同类型的内存在不同处理器上有不同的最小访问粒度。当访问的内存地址与最小访问粒度不对齐时，会发生数据异常或AI Core异常等问题。访问对齐检测可以在对齐问题发生时输出对齐异常信息。
 
-```text
+```output
 ====== ERROR: misaligned access of size 13  // 异常的基本信息，包含发生对齐异常操作的字节数
 ======    at 0x6 on UB in add_custom_kernel   // 异常发生的内存位置信息，包含发生的核函数名、地址空间与内存地址
 ======    in block aiv(0) on device 0  // 异常代码对应Vector核的block索引
@@ -287,7 +288,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 >
 > 不添加编译选项的情况下，异常报告将不会出现以下调用栈信息：
 >
-> ```text
+> ```output
 > ======    #0 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/impl/dav_c220/kernel_operator_data_copy_impl.h:103:9  // 以下为异常发生代码的调用栈，包含文件名、行号和列号
 > ======    #1 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:155:9
 > ======    #2 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:461:5
@@ -298,7 +299,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 
 内存检测可以检测出Device侧的内存泄漏问题，这些问题通常是开发者没有正确释放使用AscendCL接口申请的内存导致的，由于内部存储（Local Memory）目前不存在内存分配的概念，因此内存泄漏只可能出现在GM上。通过指定命令行参数"--leak-check=yes"可以开启内存泄漏检测。
 
-```text
+```output
 ====== ERROR: LeakCheck: detected memory leaks     // 检测到内存泄漏
 ======    Direct leak of 100 byte(s)      // 具体每次的内存泄漏信息
 ======      at 0x124080013000 on GM allocated in add_custom.cpp:14 (serialNo:37)
@@ -313,7 +314,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 
 非法释放是指对一个未分配的地址或者已释放的地址进行了释放操作，一般发生在GM上。
 
-```text
+```output
 ====== ERROR: illegal free()     // 异常的基本信息，表明发生了非法释放异常
 ======    at 0x124080013000 on GM      // 异常发生的内存位置信息，包含发生的地址空间与内存地址
 ======    code in add_custom.cpp:84 (serialNo:63)    // 异常发生的代码定位信息，包含文件名、行号和调用api行为的序列号
@@ -325,7 +326,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 
 分配内存未使用是指算子运行时申请了内存，但直到算子运行完成，都没有使用该内存。该异常场景一般是算子使用了错误的内存或算子逻辑存在问题，一般发生在GM上。
 
-```text
+```output
 ====== WARNING: Unused memory of 1000 byte(s)     //异常的基本信息，表明检测到内存分配未使用异常
 ======    at 0x1240c0016000 on GM                    // 异常发生的内存位置信息，包含发生的地址空间与内存地址
 ======    code in add_custom.cpp:2 (serialNo:69)   //异常发生的代码定位信息，包含文件名、行号和调用api行为的序列号
@@ -336,7 +337,7 @@ AI Core是AI处理器中的计算核心，AI处理器内部有多个AI Core，�
 
 SIMT架构下异常信息的展示会额外提供异常信息发生的线程位置，线程id从0开始计数，例如下方异常信息发生在线程idX=1、idY=0、idZ=0处。Ascend 950PR&950DT系列产品SIMT单元异常时，错误信息展示如下：
 
-```text
+```output
 ====== ERROR: illegal read of size 4
 ======    at 0x300000018ffc on GM in vec_add
 ======    by thread (1,0,0) in block aiv(0-1) on device 0
@@ -348,7 +349,7 @@ SIMT架构下异常信息的展示会额外提供异常信息发生的线程位�
 
 SIMT架构下多线程编程时，如果各线程对GM的访问未正确处理，可能导致多个线程同时向同一内存地址写入数据，从而引发线程间“内存踩踏”问题。线程间踩踏的检测机制与“多核踩踏”类似：假设某线程首次写入某块内存后，该内存即被视为由该线程独占。若其他线程尝试对该内存位置进行写操作，则会触发out of bounds异常。
 
-```text
+```output
 ====== WARNING: out of bounds of size 4
 ======    at 0x300000056000 on GM when writing data in vec_add
 ======    by thread (1,0,0) in block aiv(0) on device 0
@@ -360,13 +361,13 @@ SIMT架构下多线程编程时，如果各线程对GM的访问未正确处理�
 
 算子运行结束时，出现寄存器未复位默认值的情况时，通过告警提示用户。告警显示未重置寄存器的名称、所在核编号、算子名称、期望的默认值和当前实际值。
 
-```text
+```output
 [mssanitizer]Warning:Register XXX was not reset to default in block aiv(XXX) on kernel XXX. Expected default value is (XXX), but current value is (XXX)
 ```
 
 当命令行开启--trace-non-default-spr-reg=vector，会在运行态追踪所有使用非默认值寄存器的指令，展示这些指令对应的代码调用栈和寄存器值。由于该功能的告警等级是INFO，因此工具会将--log-level设置为info，即使用户通过命令行将--log-level设置为其他等级（如error），只要--trace-non-default-spr-reg=vector开启，--log-level就会变成info。
 
-```text
+```output
 ====== INFO: VADD is using non-default mask. MaskMode: Counter, MaskHigh: 0x0, MaskLow: 0x64
 ======    in kernel vec_add on device 0
 ======    code in pc current 0x198 (serialNo:17)
@@ -382,7 +383,7 @@ SIMT架构下多线程编程时，如果各线程对GM的访问未正确处理�
 
 开发自定义算子使用AI CPU tiling下沉功能时，tiling函数中可能出现越界写行为，使用检测工具拉起算子时通过检查缓冲区的内容判断是否出现越界，并在出现越界异常时以告警的形式进行提示。当前告警信息展示内存地址和越界长度。
 
-```text
+```output
 ====== ERROR: illegal write of size 16 byte(s)
 ======    Access to 0x12c0c0017010 on GM is 16 byte(s) after the nearest allocation at 0x12c0c0016000 of size 4096 byte(s)
 ======
@@ -438,9 +439,9 @@ mssanitizer --tool=racecheck --check-cross-npu-races=yes application
 
 - 以下示例中表示了AI Core 0的Vector核内部中存在对GM的先写后读竞争风险，PIPE_MTE2流水中存在对"0x0"地址的写入操作事件，该操作对应算子实现文件add_custom.cpp中的第17行，PIPE_MTE3流水中存在对"0x0"地址的读取操作事件，该操作对应算子实现文件add_custom.cpp中的第22行。
 
-    ```text
+    ```output
     ====== ERROR: Potential RAW hazard detected at GM in kernel_float on device 0:  // 竞争事件类型、异常内存块信息、竞争发生的核函数名
-    ======    PIPE_MTE2 Write at RAW()+0x0 in block 0 (aiv) on device 0 at pc current 0xa98 (serialNo:14)  // 竞争事件的详细信息，包含该事件所在的PIPE、操作类型、内存访问起始地址、核类型、AICore信息以及代码执行的pc指针和调用api行为的序列号
+    ======    PIPE_MTE2 Write at RAW()+0x0 in block 0 (aiv) on device 0 at pc current 0xa98 (serialNo:14)  // 竞争事件的详细信息，包含该事件所在的PIPE、操作类型、内存访问起始地址、核类型、AI Core信息以及代码执行的pc指针和调用api行为的序列号
     ======    #0 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/impl/dav_c220/kernel_operator_data_copy_impl.h:58:9  // 以下为异常发生代码的调用栈，包含文件名、行号和列号
     ======    #1 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:58:9
     ======    #2 ${ASCEND_HOME_PATH}/compiler/tikcpp/tikcfw/inner_interface/inner_kernel_operator_data_copy_intf.cppm:443:5
@@ -454,7 +455,7 @@ mssanitizer --tool=racecheck --check-cross-npu-races=yes application
 
 - 以下示例表示了算子程序中存在对 GM 内存的写写竞争风险。其中 0 卡和 1 卡的 0 核的 PIPE\_MTE3 流水均存在对 0x12c0c0017000 地址的写入，该操作对应算子实现文件 kernel.cpp 的第 39 行。
 
-    ```text
+    ```output
     ====== ERROR: Potential WAW hazard detected at GM in kernel:
     ======    PIPE_MTE3 Write at WAW()+0x12c0c0017000 in block 0 (aiv) on device 1 at pc current 0x1038 (serialNo:16)
     ======    #0 cross_npu_check/race_when_lack_of_cross_core_sync/kernel.cpp:39:9
@@ -464,7 +465,7 @@ mssanitizer --tool=racecheck --check-cross-npu-races=yes application
 
 - 以下示例表示了Thread(0,0,0)和Thread(0,0,1)两个线程在kernel.cpp的第88行发生了写写竞争，均往0核的0x0 UB地址上写入数据。该竞争检测仅支持GM或者UB空间中的内存竞争。
 
-    ```text
+    ```output
     ====== ERROR: Potential WAW hazard detected at UB in vec_add_5 on device 0:
     ======    Write Thread(0,0,0) at WAW()+0x0 in block 0(aiv) on device 0 at pc current 0xcc8
     ======    #0 racecheck/simt/inner_core/ub_error/kernel.cpp:88:13
@@ -519,7 +520,7 @@ mssanitizer --tool=initcheck --initcheck-address-space=all application
 
 以下示例表示了算子程序中Kernel侧存在224字节的未初始化读，发生在GM上，出现在代码add_custom.cpp的第18行。
 
-```text
+```output
 ====== ERROR: uninitialized read of size 224  // 异常的基本信息，包含读取的未初始化字节数
 ======    at 0x12c0c0015000 on GM in add_custom_kernel  // 异常发生的内存位置信息，包含发生的核函数名、地址空间与内存地址，此处的内存地址指一次内存访问中的首地址
 ======    in block aiv(0) on device 0  // 异常代码对应Vector核的block索引
@@ -576,7 +577,7 @@ mssanitizer --tool=synccheck application   # application为用户程序
 
 同步检测异常报告会依次列出每个算子中未配对的SetFlag指令的相关信息，包括源流水和目标流水以及具体位置。
 
-    ```text
+    ```output
     ====== WARNING: Unpaired set_flag instructions detected  // 提示检出未配对的set_flag指令
     ======    from PIPE_S to PIPE_MTE3 in kernel  // 标识从PIPE_S到PIPE_MTE3的同步，PIPE_MTE3等待PIPE_S
     ======    in block aiv(0) on device 1  // 异常代码对应Vector核的block索引和设备号，此处为0核1卡
@@ -590,7 +591,7 @@ mssanitizer --tool=synccheck application   # application为用户程序
 
 若存在多余的SetFlag指令，引发算子同步指令全量不匹配的问题。
 
-```text
+```output
 ====== WARNING: Redundant set_flag instructions detected
 ======    from PIPE_S to PIPE_MTE3 in kernel
 ======    in block aiv(0) on device 1
@@ -602,19 +603,19 @@ mssanitizer --tool=synccheck application   # application为用户程序
 
 - 使用ctrl-c终止算子运行时，提示算子已终止，且可以通过第二次ctrl-c终止工具运行。
 
-    ```text
+    ```output
     Ctrl-C received. Running kernel will be killed, and you can press Ctrl-C again to force quit.
     ```
 
 - 收到ctrl-c终止算子运行时，工具打印算子进程退出信息。
 
-    ```text
+    ```output
     user program /date/XXX/test_fatbin exited by signal(2)
     ```
 
 - 算子卡死告警。
 
-    ```text
+    ```output
     ====== ERROR: Sync error detected kernel locked up at
     ======
     ======    WAIT_FLAG in kernel
@@ -639,7 +640,7 @@ mssanitizer --tool=synccheck application   # application为用户程序
 
 若Ascend 950PR&950DT系列产品SIMT单元未正确使用__syncthreads()同步指令，将触发线程同步检测告警，工具会打印出所有未达到同步点的线程信息。
 
-```text
+```output
 ====== ERROR: Sync error detected. Divergent thread(s) in vec_add
 ======    by thread(0,0,0) in block aiv(0) on device 0
 ======    code in pc current 0x1d8 (serialNo:16)
@@ -679,7 +680,7 @@ mssanitizer [<options>] [--] <user_program> [<user_options>]
 | --kernel-name | 指定要检测的算子名称。 | 支持使用算子名中的部分字符串来进行模糊匹配。如果不指定，则系统默认会对整个程序执行期间所调度的所有算子进行检测。<br>例如，需要同时检测名为"abcd"和"bcd"的算子时，可以通过配置--kernel-name="bc"来实现这一需求，系统会自动识别并检测所有包含"bc"字符串的算子。 | 否 |
 | --launch-skip | 跳过名称匹配后的前 N 次常规算子下发。 | 十进制整数，范围为0~9223372036854775807，默认值为0。计数按单个进程统计，跨设备、流和线程共享。 | 否 |
 | --launch-count | 最多检测跳过次数之后的 N 次名称匹配下发。 | 十进制正整数，范围为1~9223372036854775807。省略时不限制检测次数；显式传入0、负数、非数字或越界值会导致命令行参数错误，目标程序不会启动。达到上限后目标程序继续运行。 | 否 |
-| --full-backtrace | 显示 AscendC API 内的调用栈回溯。 | yes：显示完整的调用栈回溯。<br>no（默认）：不显示 AscendC API 内的调用栈。 | 否 |
+| --full-backtrace | 显示 Ascend C API 内的调用栈回溯。 | yes：显示完整的调用栈回溯。<br>no（默认）：不显示 Ascend C API 内的调用栈。 | 否 |
 | --demangle | 设置输出中函数名显示的 demangle 模式。 | full（默认）：显示完整的 demangle 后的函数名。<br>simple：仅显示函数名，不包含返回值、参数列表。<br>no：显示未 demangle 的函数名。 | 否 |
 | --padding | 指定GM内存安全区长度。 | 可设定范围为 32~1024 之间的整数，单位为字节。<br>默认值为32。| 否 |
 | --error-exitcode | 指定当算子程序返回成功且工具检出error类异常时，msSanitizer的退出码。 | 可设定为整数，按低8位截断（进程退出码仅低8位有效）。<br>默认值为0，表示不改变工具的退出码。<br>说明：<br>仅error类异常（报告中以ERROR开头）生效，warning类异常不生效。<br>算子程序自身返回非0时，工具退出码与算子程序相同，该选项不生效。 | 否 |
@@ -799,7 +800,5 @@ error  info   warn
 6. 使用 msSanitizer 提供的 API 头文件重新编译的程序，仅适用于基于 AscendCL 接口的内存泄漏检测，不支持 Device 接口检测。
 7. msSanitizer工具当前只支持对 blockDim 小于 100 的算子进行检测。
 8. 工具尚无法感知Ascend 950PR&950DT系列产品在SIMD VF函数内的向量计算指令对UB的读写行为，因此Ascend 950PR&950DT系列产品未初始化检测暂不支持UB空间。
-9. 工具暂不支持通过aclnn配置CCU方式下发的算子进行异常检测。
-10. 工具暂不支持识别由HCCL提供的共享内存。
-11. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
-12. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。
+9. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
+10. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。
