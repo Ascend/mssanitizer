@@ -30,6 +30,19 @@ AICORE_FUNC_HEAD uint64_t UpdateAddrByOffset(uint64_t addr, int64_t offset, uint
     return post == 1UL ? addr : addr + offset;
 }
 
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__)
+template <DetailedDataType dataType, uint8_t accessBytes>
+AICORE_FUNC_HEAD void RecordLdHscb(EXTRA_PARAMS_DEC, uint64_t addr, int64_t imm) {
+    // Decode the signed 12-bit byte displacement even if DBI already sign-extended it.
+    constexpr int64_t IMM_SIGN_BIT = 1LL << 11;
+    constexpr uint64_t IMM_MASK = (1ULL << 12) - 1;
+    const int64_t encoded = static_cast<int64_t>(static_cast<uint64_t>(imm) & IMM_MASK);
+    const int64_t offset = (encoded ^ IMM_SIGN_BIT) - IMM_SIGN_BIT;
+    addr += offset;
+    RecordLoadStoreEvent<RecordType::LD_DEV, dataType>(EXTRA_PARAMS, AddressSpace::GM, addr, accessBytes, accessBytes);
+}
+#endif // __NPU_ARCH__ == 9201 && __DAV_VEC__
+
 } // namespace [Dummy]
 
 SANITIZER_REPORT(__mstx_dfx_report_stub_calli, uint32_t interfaceId, uint32_t bufferLens, void *buffer) {
@@ -352,6 +365,76 @@ SANITIZER_REPORT(ld_dev_b8, uint64_t addr, int64_t offset)
     addr = addr + offset;
     RecordLoadStoreEvent<RecordType::LD_DEV, DetailedDataType::B8>(EXTRA_PARAMS, AddressSpace::GM, addr, sizeof(uint8_t), sizeof(uint8_t));
 }
+
+#if defined(__NPU_ARCH__) && __NPU_ARCH__ == 9201 && defined(__DAV_VEC__)
+SANITIZER_REPORT(ld_hscb_b8, uint64_t addr, int64_t imm) {
+    RecordLdHscb<DetailedDataType::B8, sizeof(uint8_t)>(EXTRA_PARAMS, addr, imm);
+}
+
+SANITIZER_REPORT(ld_hscb_b16, uint64_t addr, int64_t imm) {
+    RecordLdHscb<DetailedDataType::B16, sizeof(uint16_t)>(EXTRA_PARAMS, addr, imm);
+}
+
+SANITIZER_REPORT(ld_hscb_b32, uint64_t addr, int64_t imm) {
+    RecordLdHscb<DetailedDataType::B32, sizeof(uint32_t)>(EXTRA_PARAMS, addr, imm);
+}
+
+SANITIZER_REPORT(ld_hscb_b64, uint64_t addr, int64_t imm) {
+    RecordLdHscb<DetailedDataType::B64, sizeof(uint64_t)>(EXTRA_PARAMS, addr, imm);
+}
+
+// ADD, MIN, MAX, EXCH and CAS use the existing scalar ATOM read-modify-write model.
+SANITIZER_REPORT(atom_hscb_u32, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_ATOM, DetailedDataType::U32>(EXTRA_PARAMS, addr, sizeof(uint32_t));
+}
+
+SANITIZER_REPORT(atom_hscb_s32, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_ATOM, DetailedDataType::S32>(EXTRA_PARAMS, addr, sizeof(int32_t));
+}
+
+SANITIZER_REPORT(atom_hscb_u64, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_ATOM, DetailedDataType::U64>(EXTRA_PARAMS, addr, sizeof(uint64_t));
+}
+
+SANITIZER_REPORT(atom_hscb_s64, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_ATOM, DetailedDataType::S64>(EXTRA_PARAMS, addr, sizeof(int64_t));
+}
+
+// ADD, MIN and MAX all use the existing scalar RED read-modify-write model.
+SANITIZER_REPORT(red_hscb_u16, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::U16>(EXTRA_PARAMS, addr, sizeof(uint16_t));
+}
+
+SANITIZER_REPORT(red_hscb_s16, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::S16>(EXTRA_PARAMS, addr, sizeof(int16_t));
+}
+
+SANITIZER_REPORT(red_hscb_u32, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::U32>(EXTRA_PARAMS, addr, sizeof(uint32_t));
+}
+
+SANITIZER_REPORT(red_hscb_s32, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::S32>(EXTRA_PARAMS, addr, sizeof(int32_t));
+}
+
+SANITIZER_REPORT(red_hscb_u64, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::U64>(EXTRA_PARAMS, addr, sizeof(uint64_t));
+}
+
+SANITIZER_REPORT(red_hscb_s64, uint64_t op, uint64_t addr) {
+    (void)op;
+    RecordScalarRedAndAtomEvent<RecordType::SCALAR_RED, DetailedDataType::S64>(EXTRA_PARAMS, addr, sizeof(int64_t));
+}
+#endif // __NPU_ARCH__ == 9201 && __DAV_VEC__
 
 SANITIZER_REPORT(scalar_atom_u32, uint64_t addr)
 {

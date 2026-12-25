@@ -32,7 +32,25 @@ struct BindStub {
     InstrForArch archMask;
 };
 
+constexpr uint16_t OP_SELECTOR = static_cast<uint16_t>(-1);
+
 std::vector<BindStub> bindStubs{
+
+    {InstrType::GATHER_OUT_TO_UB_U8, "__sanitizer_report_gather_out_to_ub_u8", {0, 1, 2, 3}, InstrForArch::ARCH_920R1},
+    {InstrType::GATHER_OUT_TO_UB_U16, "__sanitizer_report_gather_out_to_ub_u16", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::GATHER_OUT_TO_UB_U32, "__sanitizer_report_gather_out_to_ub_u32", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::GATHER_OUT_TO_UB_U64, "__sanitizer_report_gather_out_to_ub_u64", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::SCATTER_UB_TO_OUT_U8, "__sanitizer_report_scatter_ub_to_out_u8", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::SCATTER_UB_TO_OUT_U16, "__sanitizer_report_scatter_ub_to_out_u16", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::SCATTER_UB_TO_OUT_U32, "__sanitizer_report_scatter_ub_to_out_u32", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
+    {InstrType::SCATTER_UB_TO_OUT_U64, "__sanitizer_report_scatter_ub_to_out_u64", {0, 1, 2, 3},
+        InstrForArch::ARCH_920R1},
 
     /// dma_mov_registers.cpp start
     {InstrType::PAD_CNT_NDDMA, "__sanitizer_report_set_pad_cnt_nddma", {0}},
@@ -195,6 +213,20 @@ std::vector<BindStub> bindStubs{
     {InstrType::LD_DEV_B32, "__sanitizer_report_ld_dev_b32", {1, 2}},
     {InstrType::LD_DEV_B16, "__sanitizer_report_ld_dev_b16", {1, 2}},
     {InstrType::LD_DEV_B8, "__sanitizer_report_ld_dev_b8", {1, 2}},
+    {InstrType::LD_HSCB_B8, "__sanitizer_report_ld_hscb_b8", {1, 2}, InstrForArch::ARCH_920R1},
+    {InstrType::LD_HSCB_B16, "__sanitizer_report_ld_hscb_b16", {1, 2}, InstrForArch::ARCH_920R1},
+    {InstrType::LD_HSCB_B32, "__sanitizer_report_ld_hscb_b32", {1, 2}, InstrForArch::ARCH_920R1},
+    {InstrType::LD_HSCB_B64, "__sanitizer_report_ld_hscb_b64", {1, 2}, InstrForArch::ARCH_920R1},
+    {InstrType::ATOM_HSCB_U32, "__sanitizer_report_atom_hscb_u32", {OP_SELECTOR, 1}, InstrForArch::ARCH_920R1},
+    {InstrType::ATOM_HSCB_S32, "__sanitizer_report_atom_hscb_s32", {OP_SELECTOR, 1}, InstrForArch::ARCH_920R1},
+    {InstrType::ATOM_HSCB_U64, "__sanitizer_report_atom_hscb_u64", {OP_SELECTOR, 1}, InstrForArch::ARCH_920R1},
+    {InstrType::ATOM_HSCB_S64, "__sanitizer_report_atom_hscb_s64", {OP_SELECTOR, 1}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_U16, "__sanitizer_report_red_hscb_u16", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_S16, "__sanitizer_report_red_hscb_s16", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_U32, "__sanitizer_report_red_hscb_u32", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_S32, "__sanitizer_report_red_hscb_s32", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_U64, "__sanitizer_report_red_hscb_u64", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
+    {InstrType::RED_HSCB_S64, "__sanitizer_report_red_hscb_s64", {OP_SELECTOR, 0}, InstrForArch::ARCH_920R1},
     {InstrType::SCALAR_ATOM_U32, "__sanitizer_report_scalar_atom_u32", {1},
         InstrForArch::ARCH_C220 | InstrForArch::ARCH_C310},
     {InstrType::SCALAR_ATOM_S32, "__sanitizer_report_scalar_atom_s32", {1},

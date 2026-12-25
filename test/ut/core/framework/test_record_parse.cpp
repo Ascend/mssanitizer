@@ -117,6 +117,79 @@ TEST_F(TestRecordParse, parse_load_record_and_expect_success)
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 }
 
+TEST_F(TestRecordParse, gather_scatter_compact_offsets_preserve_holes_and_tail_padding) {
+    for (const bool isGather : {true, false}) {
+        SanitizerRecord record{};
+        record.version = RecordVersion::KERNEL_RECORD;
+        auto &kernel = record.payload.kernelRecord;
+        kernel.recordType = isGather ? RecordType::GATHER_OUT_TO_UB_HEADER : RecordType::SCATTER_UB_TO_OUT_HEADER;
+        auto &transfer = kernel.payload.gatherScatterRecord;
+        transfer.dst = isGather ? 0x100 : 0x1000;
+        transfer.src = isGather ? 0x1000 : 0x100;
+        transfer.offsetAddr = 0x200;
+        transfer.offsetBytes = isGather ? 4 : 8;
+        transfer.offsetNum = transfer.sampledNum = 3;
+        transfer.burstLen = transfer.ubStride = 10;
+
+        std::vector<SanEvent> events;
+        RecordParse::Parse(record, events);
+        ASSERT_EQ(events.size(), 2U);
+        EXPECT_EQ(events[0].eventInfo.memInfo.memType, MemType::UB);
+        EXPECT_EQ(events[0].eventInfo.memInfo.opType, AccessType::READ);
+        EXPECT_EQ(events[0].eventInfo.memInfo.addr, 0x200U);
+        EXPECT_EQ(events[0].eventInfo.memInfo.blockSize, isGather ? 12U : 24U);
+        EXPECT_EQ(events[1].eventInfo.memInfo.addr, 0x11eU);
+        EXPECT_EQ(events[1].eventInfo.memInfo.blockSize, 2U);
+        EXPECT_EQ(events[1].eventInfo.memInfo.opType, isGather ? AccessType::WRITE : AccessType::READ);
+
+        kernel.recordType = isGather ? RecordType::GATHER_OUT_TO_UB_ELEMENT : RecordType::SCATTER_UB_TO_OUT_ELEMENT;
+        transfer.index = 1;
+        transfer.offset = -1;
+        events.clear();
+        RecordParse::Parse(record, events);
+        EXPECT_TRUE(events.empty());
+        transfer.index = 2;
+        transfer.offset = 64;
+        RecordParse::Parse(record, events);
+        ASSERT_EQ(events.size(), 2U);
+        const auto &ub = events[isGather ? 1 : 0].eventInfo.memInfo;
+        const auto &gm = events[isGather ? 0 : 1].eventInfo.memInfo;
+        EXPECT_EQ(ub.addr, 0x114U);
+        EXPECT_EQ(ub.blockSize, 10U);
+        EXPECT_EQ(gm.addr, 0x1040U);
+        EXPECT_EQ(gm.memType, MemType::GM);
+        EXPECT_EQ(gm.opType, isGather ? AccessType::READ : AccessType::WRITE);
+        EXPECT_EQ(events[0].pipe, isGather ? PipeType::PIPE_MTE2 : PipeType::PIPE_MTE3);
+    }
+}
+
+TEST_F(TestRecordParse, gather_scatter_normal_padding_only_applies_to_ub) {
+    for (const bool isGather : {true, false}) {
+        SanitizerRecord record{};
+        record.version = RecordVersion::KERNEL_RECORD;
+        auto &kernel = record.payload.kernelRecord;
+        kernel.recordType = isGather ? RecordType::GATHER_OUT_TO_UB_ELEMENT : RecordType::SCATTER_UB_TO_OUT_ELEMENT;
+        auto &transfer = kernel.payload.gatherScatterRecord;
+        transfer.dst = isGather ? 0x100 : 0x1000;
+        transfer.src = isGather ? 0x1000 : 0x100;
+        transfer.index = 2;
+        transfer.offset = 64;
+        transfer.burstLen = 33;
+        transfer.ubStride = 96;
+        std::vector<SanEvent> events;
+        RecordParse::Parse(record, events);
+        ASSERT_EQ(events.size(), 2U);
+        const auto &ub = events[isGather ? 1 : 0].eventInfo.memInfo;
+        const auto &gm = events[isGather ? 0 : 1].eventInfo.memInfo;
+        EXPECT_EQ(ub.memType, MemType::UB);
+        EXPECT_EQ(ub.addr, 0x1c0U);
+        EXPECT_EQ(ub.blockSize, 64U);
+        EXPECT_EQ(gm.memType, MemType::GM);
+        EXPECT_EQ(gm.addr, 0x1040U);
+        EXPECT_EQ(gm.blockSize, 33U);
+    }
+}
+
 TEST_F(TestRecordParse, parse_load_private_record_and_expect_success)
 {
     std::vector<SanEvent> events;

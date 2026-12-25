@@ -246,6 +246,10 @@ enum class RecordType : uint32_t {
     FIX_L0C_TO_L1 = 140,
     FIX_L0C_TO_UB,
     LOAD_3D_V2,
+    GATHER_OUT_TO_UB_HEADER,
+    SCATTER_UB_TO_OUT_HEADER,
+    GATHER_OUT_TO_UB_ELEMENT,
+    SCATTER_UB_TO_OUT_ELEMENT,
 
     // SIMD范围内的指令适用于310p的"X address mode"数据类型对齐规则
     SIMD_START = 9999,
@@ -1069,6 +1073,22 @@ struct LoadStoreRecord {
     AddressSpace space;
     DetailedDataType dataType;
     uint8_t alignSize;
+};
+
+// Gather/scatter header followed by one record per sampled offset.
+struct GatherScatterRecord {
+    Location location;
+    uint64_t dst;
+    uint64_t src;
+    uint64_t offsetAddr;
+    int64_t offset;
+    uint32_t burstLen;
+    uint32_t ubStride;
+    uint32_t offsetNum;
+    uint32_t sampledNum;
+    uint32_t index;
+    uint8_t offsetBytes;
+    uint8_t dataBytes;
 };
 
 struct RedRecord {
@@ -2174,6 +2194,7 @@ struct KernelRecord {
     uint64_t serialNo;
     union Payload {
         LoadStoreRecord loadStoreRecord;
+        GatherScatterRecord gatherScatterRecord;
         DmaMovRecord dmaMovRecord;
         DmaMovConvReluRecord dmaMovConvReluRecord;
         DmaMovNd2nzRecord dmaMovNd2nzRecord;

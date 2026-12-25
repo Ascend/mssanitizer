@@ -615,6 +615,43 @@ TEST_F(TestKernelBlock, PrintCacheSizeLogIfNeeded_ToolConfigs)
     EXPECT_EQ(output.find("detection is disabled"), std::string::npos) << output;
 }
 
+TEST_F(TestKernelBlock, GatherScatterElementsShareOnlyTheirInstructionSerial) {
+    const RecordType types[] = {RecordType::GATHER_OUT_TO_UB_HEADER, RecordType::GATHER_OUT_TO_UB_ELEMENT,
+        RecordType::GATHER_OUT_TO_UB_ELEMENT, RecordType::GATHER_OUT_TO_UB_HEADER,
+        RecordType::SCATTER_UB_TO_OUT_ELEMENT, RecordType::SCATTER_UB_TO_OUT_HEADER,
+        RecordType::SCATTER_UB_TO_OUT_ELEMENT};
+    const uint64_t serialDeltas[] = {1, 1, 1, 2, 3, 4, 4};
+    constexpr size_t recordBytes = sizeof(RecordType) + sizeof(GatherScatterRecord);
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 0);
+    constexpr size_t streamStart = sizeof(RecordGlobalHead) + sizeof(RecordBlockHead);
+    ASSERT_GE(buffer.size(), streamStart + sizeof(types) / sizeof(types[0]) * recordBytes);
+    auto *blockHead = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+    blockHead->recordWriteCount = sizeof(types) / sizeof(types[0]);
+    blockHead->writeOffset = blockHead->recordWriteCount * recordBytes;
+    auto *cursor = buffer.data() + streamStart;
+    GatherScatterRecord payload{};
+    payload.burstLen = 32;
+    for (const auto type : types) {
+        std::memcpy(cursor, &type, sizeof(type));
+        std::memcpy(cursor + sizeof(type), &payload, sizeof(payload));
+        cursor += recordBytes;
+    }
+
+    auto kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
+    ASSERT_NE(kb, nullptr);
+    auto &context = RuntimeContext::Instance();
+    const auto before = context.serialNo_;
+    KernelRecord record{};
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+        ASSERT_TRUE(kb->NextSimd(record));
+        EXPECT_EQ(record.recordType, types[i]);
+        EXPECT_EQ(record.serialNo, before + serialDeltas[i]);
+        EXPECT_EQ(record.payload.gatherScatterRecord.burstLen, 32U);
+    }
+    EXPECT_FALSE(kb->NextSimd(record));
+}
+
 // 测试 ParseSimtErrorRecord：空记录 / 正常解析 / 溢出三条路径
 TEST_F(TestKernelBlock, ParseSimtErrorRecord_AllPaths)
 {

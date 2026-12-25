@@ -17,6 +17,7 @@
 
 #include <iostream>
 #include <cstdint>
+#include <cstring>
 #include <algorithm>
 #include <functional>
 #include <fstream>
@@ -88,8 +89,20 @@ inline bool ParseMemErrorType(uint8_t const *ptr, KernelErrorRecord &errorRecord
     return true;
 }
 
+bool ParseGatherScatterRecord(uint8_t const *record, KernelRecord &kernelRecord, uint64_t &offset) {
+    auto &payload = kernelRecord.payload.gatherScatterRecord;
+    offset = sizeof(payload);
+    std::memcpy(&payload, record, offset);
+    CalRecordPc(payload);
+    return true;
+}
+
 // clang-format off
 const std::map<RecordType, std::function<bool(uint8_t const *, KernelRecord &, uint64_t &)>> RECORD_TYPE_FUNC_MAP = {
+    {RecordType::GATHER_OUT_TO_UB_HEADER, ParseGatherScatterRecord},
+    {RecordType::GATHER_OUT_TO_UB_ELEMENT, ParseGatherScatterRecord},
+    {RecordType::SCATTER_UB_TO_OUT_HEADER, ParseGatherScatterRecord},
+    {RecordType::SCATTER_UB_TO_OUT_ELEMENT, ParseGatherScatterRecord},
     {RecordType::LOAD, [](uint8_t const *record, KernelRecord &kernelRecord, uint64_t &offset) {
         return ParseRecordByType(record, kernelRecord.payload.loadStoreRecord, offset);
     }},
@@ -649,7 +662,16 @@ bool KernelBlock::ParseSimdRecord(uint8_t const *record, KernelRecord &kernelRec
     auto recordTypePtr = static_cast<const RecordType *>(static_cast<const void *>(record));
 
     // 某些场景下认为当前指令与前一条指令同时发生，此时不更新 serialNo
-    if (*recordTypePtr == RecordType::ELEMENT) {
+    const auto lastType = RuntimeContext::Instance().kernelDecodeState_->lastRecordType;
+    if (*recordTypePtr == RecordType::GATHER_OUT_TO_UB_ELEMENT) {
+        if (lastType != RecordType::GATHER_OUT_TO_UB_HEADER && lastType != RecordType::GATHER_OUT_TO_UB_ELEMENT) {
+            ++RuntimeContext::Instance().serialNo_;
+        }
+    } else if (*recordTypePtr == RecordType::SCATTER_UB_TO_OUT_ELEMENT) {
+        if (lastType != RecordType::SCATTER_UB_TO_OUT_HEADER && lastType != RecordType::SCATTER_UB_TO_OUT_ELEMENT) {
+            ++RuntimeContext::Instance().serialNo_;
+        }
+    } else if (*recordTypePtr == RecordType::ELEMENT) {
         if (RuntimeContext::Instance().kernelDecodeState_->lastRecordType != RecordType::VGATHER && RuntimeContext::Instance().kernelDecodeState_->lastRecordType != RecordType::ELEMENT) {
             ++RuntimeContext::Instance().serialNo_;
         }

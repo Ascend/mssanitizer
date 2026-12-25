@@ -57,6 +57,10 @@ static const std::map<RecordType, std::string> RECORD_TYPE_MAP = {
     {RecordType::ST_DEV, "ST_DEV"},
     {RecordType::LD_DEV, "LD_DEV"},
     {RecordType::DCCI, "DCCI"},
+    {RecordType::GATHER_OUT_TO_UB_HEADER, "GATHER_OUT_TO_UB_HEADER"},
+    {RecordType::GATHER_OUT_TO_UB_ELEMENT, "GATHER_OUT_TO_UB_ELEMENT"},
+    {RecordType::SCATTER_UB_TO_OUT_HEADER, "SCATTER_UB_TO_OUT_HEADER"},
+    {RecordType::SCATTER_UB_TO_OUT_ELEMENT, "SCATTER_UB_TO_OUT_ELEMENT"},
     {RecordType::DMA_MOV, "DMA_MOV"},
     {RecordType::DMA_MOV_CONV_RELU, "DMA_MOV_CONV_RELU"},
     {RecordType::DMA_MOV_DEPTH_WISE, "DMA_MOV_DEPTH_WISE"},
@@ -1580,8 +1584,26 @@ std::ostream &operator<<(std::ostream &os, Vms4v2RecordA5 const &record)
               << ";isAllStored:" << static_cast<uint32_t>(record.isAllStored);
 }
 
+static void FormatGatherScatter(std::ostream &os, const KernelRecord &record) {
+    const auto &transfer = record.payload.gatherScatterRecord;
+    os << transfer.location << ";dst:" << transfer.dst << ";src:" << transfer.src
+       << ";offsetAddr:" << transfer.offsetAddr << ";burstLen:" << transfer.burstLen
+       << ";ubStride:" << transfer.ubStride;
+    if (record.recordType == RecordType::GATHER_OUT_TO_UB_HEADER ||
+        record.recordType == RecordType::SCATTER_UB_TO_OUT_HEADER) {
+        os << ";offsetNum:" << transfer.offsetNum << ";sampledNum:" << transfer.sampledNum
+           << ";offsetBytes:" << static_cast<uint32_t>(transfer.offsetBytes);
+    } else {
+        os << ";index:" << transfer.index << ";offset:" << transfer.offset;
+    }
+}
+
 using KernelRecordStreamFunc = std::function<void(std::ostream &, KernelRecord const &)>;
 static const std::map<RecordType, KernelRecordStreamFunc> KERNEL_RECORD_FORMAT_MAP = {
+    {RecordType::GATHER_OUT_TO_UB_HEADER, FormatGatherScatter},
+    {RecordType::GATHER_OUT_TO_UB_ELEMENT, FormatGatherScatter},
+    {RecordType::SCATTER_UB_TO_OUT_HEADER, FormatGatherScatter},
+    {RecordType::SCATTER_UB_TO_OUT_ELEMENT, FormatGatherScatter},
     {RecordType::LOAD, [](std::ostream &os, KernelRecord const &r) { os << r.payload.loadStoreRecord; }},
     {RecordType::STORE, [](std::ostream &os, KernelRecord const &r) { os << r.payload.loadStoreRecord; }},
     {RecordType::LD, [](std::ostream &os, KernelRecord const &r) { os << r.payload.loadStoreRecord; }},

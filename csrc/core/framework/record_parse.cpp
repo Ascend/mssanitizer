@@ -165,6 +165,90 @@ void CreateUnitFlagSyncEvent(const KernelRecord &record, std::vector<SanEvent> &
     events.emplace_back(waitEvent);
 }
 
+static void ParseGatherScatter(const KernelRecord &record, std::vector<SanEvent> &events) {
+    const auto &transfer = record.payload.gatherScatterRecord;
+    const bool isGather = record.recordType == RecordType::GATHER_OUT_TO_UB_HEADER ||
+        record.recordType == RecordType::GATHER_OUT_TO_UB_ELEMENT;
+    const bool isHeader = record.recordType == RecordType::GATHER_OUT_TO_UB_HEADER ||
+        record.recordType == RecordType::SCATTER_UB_TO_OUT_HEADER;
+    const char *operation = isGather ? "Gather" : "Scatter";
+    const auto ubAccess = isGather ? AccessType::WRITE : AccessType::READ;
+    const uint64_t ubBase = isGather ? transfer.dst : transfer.src;
+    constexpr uint32_t UB_ALIGNMENT = 32;
+    const bool isCompact = transfer.ubStride == transfer.burstLen;
+
+    SanEvent event{};
+    SetLocationInfo(event, transfer, record.blockType, record.serialNo);
+    event.type = EventType::MEM_EVENT;
+    event.pipe = isGather ? PipeType::PIPE_MTE2 : PipeType::PIPE_MTE3;
+    auto &mem = event.eventInfo.memInfo;
+    mem.vectorMask = {~0ULL, ~0ULL};
+    mem.maskMode = MaskMode::MASK_NORM;
+    mem.dataBits = BITS_EACH_BYTE;
+    mem.blockNum = 1;
+    mem.blockStride = 1;
+    mem.repeatTimes = 1;
+    mem.repeatStride = 1;
+    mem.alignSize = 1;
+    auto append = [&](MemType space, AccessType access, uint64_t base, uint64_t offset, uint32_t size) {
+        if (size == 0) {
+            return;
+        }
+        if (offset > UINT64_MAX - base) {
+            SAN_WARN_LOG("Gather/scatter address overflow at pc 0x%lx", transfer.location.pc);
+            return;
+        }
+        mem.memType = space;
+        mem.opType = access;
+        mem.addr = base + offset;
+        mem.blockSize = size;
+        events.emplace_back(event);
+        SAN_INFO_LOG("[A6_EVENT] %s %s event emitted: serialNo=%lu pc=0x%lx space=%s access=%s addr=0x%lx size=%u",
+            operation, isHeader ? "HEADER" : "ELEMENT", record.serialNo, transfer.location.pc,
+            space == MemType::GM ? "GM" : "UB", access == AccessType::READ ? "READ" : "WRITE", mem.addr, size);
+    };
+
+    if (isHeader) {
+        SAN_INFO_LOG("[A6_EVENT] %s HEADER decoded: serialNo=%lu pc=0x%lx src=0x%lx dst=0x%lx offsetAddr=0x%lx "
+                     "offsetBytes=%u offsetNum=%u sampledNum=%u burstLen=%u ubStride=%u",
+            operation, record.serialNo, transfer.location.pc, transfer.src, transfer.dst, transfer.offsetAddr,
+            static_cast<unsigned>(transfer.offsetBytes), transfer.offsetNum, transfer.sampledNum, transfer.burstLen,
+            transfer.ubStride);
+        append(MemType::UB, AccessType::READ, transfer.offsetAddr, 0, transfer.offsetNum * transfer.offsetBytes);
+        if (transfer.sampledNum < transfer.offsetNum) {
+            SAN_WARN_LOG("Gather/scatter offset list could not be fully sampled at pc 0x%lx", transfer.location.pc);
+        }
+        if (isCompact) {
+            const uint64_t len = static_cast<uint64_t>(transfer.burstLen) * transfer.offsetNum;
+            const uint32_t padding = (UB_ALIGNMENT - len % UB_ALIGNMENT) % UB_ALIGNMENT;
+            append(MemType::UB, ubAccess, ubBase, len, padding);
+        }
+        return;
+    }
+    SAN_INFO_LOG("[A6_EVENT] %s ELEMENT decoded: serialNo=%lu pc=0x%lx index=%u offset=%ld%s", operation,
+        record.serialNo, transfer.location.pc, transfer.index, transfer.offset,
+        transfer.offset < 0 ? " (skipped: negative offset)" : "");
+    if (transfer.offset < 0) {
+        return;
+    }
+
+    const uint64_t gmOffset = static_cast<uint64_t>(transfer.offset);
+    const uint64_t ubOffset = static_cast<uint64_t>(transfer.index) * transfer.ubStride;
+    const uint32_t ubBytes =
+        isCompact ? transfer.burstLen : (transfer.burstLen + UB_ALIGNMENT - 1) / UB_ALIGNMENT * UB_ALIGNMENT;
+    if (isGather) {
+        if (gmOffset > UINT64_MAX - transfer.src) {
+            SAN_WARN_LOG("Gather source address overflow at pc 0x%lx", transfer.location.pc);
+            return;
+        }
+        append(MemType::GM, AccessType::READ, transfer.src, gmOffset, transfer.burstLen);
+        append(MemType::UB, ubAccess, ubBase, ubOffset, ubBytes);
+    } else {
+        append(MemType::UB, ubAccess, ubBase, ubOffset, ubBytes);
+        append(MemType::GM, AccessType::WRITE, transfer.dst, gmOffset, transfer.burstLen);
+    }
+}
+
 static void ParseScalarOpRecord(const KernelRecord &record, std::vector<SanEvent> &events)
 {
     SanEvent event;
@@ -194,6 +278,10 @@ static void ParseScalarOpRecord(const KernelRecord &record, std::vector<SanEvent
     memInfo.alignSize = loadStoreRecord.alignSize;
     AlignChecker::Instance().CheckAlign(event, loadStoreRecord.alignSize);
     events.emplace_back(event);
+    if (record.recordType == RecordType::LD_DEV) {
+        SAN_INFO_LOG("[A6_EVENT] decoded LD_DEV READ: serialNo=%lu addr=0x%lx size=%u space=%u events=%zu",
+            record.serialNo, memInfo.addr, memInfo.blockSize, static_cast<uint32_t>(memInfo.memType), events.size());
+    }
 }
 
 static void ParseRedAndAtomRecord(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -219,6 +307,11 @@ static void ParseRedAndAtomRecord(const KernelRecord &record, std::vector<SanEve
     memInfo.isScalarAtomic = true;
     AlignChecker::Instance().CheckAlign(event, redRecord.size);
     events.emplace_back(event);
+    if (record.recordType == RecordType::SCALAR_ATOM || record.recordType == RecordType::SCALAR_RED) {
+        SAN_INFO_LOG("[A6_EVENT] decoded %s: serialNo=%lu addr=0x%lx size=%u type=%u events=%zu",
+            record.recordType == RecordType::SCALAR_ATOM ? "SCALAR_ATOM" : "SCALAR_RED", record.serialNo, memInfo.addr,
+            memInfo.blockSize, static_cast<uint32_t>(redRecord.detailedDataType), events.size());
+    }
 }
 
 static void ParseLdvaRecord(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -4208,6 +4301,10 @@ static void ParseRecordRegisterLreluAlpha(const KernelRecord &record, std::vecto
 
 using ParseFunc = std::function<void (const KernelRecord &record, std::vector<SanEvent> &events)>;
 const std::unordered_map<RecordType, ParseFunc> g_parseFuncs = {
+    {RecordType::GATHER_OUT_TO_UB_HEADER, ParseGatherScatter},
+    {RecordType::GATHER_OUT_TO_UB_ELEMENT, ParseGatherScatter},
+    {RecordType::SCATTER_UB_TO_OUT_HEADER, ParseGatherScatter},
+    {RecordType::SCATTER_UB_TO_OUT_ELEMENT, ParseGatherScatter},
     {RecordType::LOAD, ParseScalarOpRecord},
     {RecordType::LD, ParseScalarOpRecord},
     {RecordType::LD_IO, ParseScalarOpRecord},
