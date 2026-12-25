@@ -108,6 +108,7 @@ private:
     inline void WaitAfterConsumed(uint8_t consumeId);
     inline bool IsNeedFilterDbi(uint8_t toolIdx) const;
     inline bool IsNeedFilterDbi(const SanitizerRecord &record, uint8_t toolIdx) const;
+    void DisableInitCheckOnIncompleteRecord(bool recordIncomplete);
     inline void TryPrintMissDebugLine();
     inline void DisplaySanitizerBegin(Config const &config) const;
     inline void DisplaySanitizerEnd(std::array<uint32_t, TOOL_NUM> const &errorCounts) const;

@@ -16,6 +16,8 @@
 
 #include <iostream>
 #include <mutex>
+#include <set>
+#include <string>
 
 #include "core/framework/platform_config.h"
 #include "core/framework/utility/type_traits.h"
@@ -34,6 +36,19 @@ namespace Sanitizer {
 void CrossNpuChecker::RecordArray::CreateNewKernel()
 {
     records_.resize(records_.size() + 1);
+    kernelIncomplete_.push_back(false);
+}
+
+void CrossNpuChecker::RecordArray::MarkCurrentKernelIncomplete()
+{
+    if (!kernelIncomplete_.empty()) {
+        kernelIncomplete_.back() = true;
+    }
+}
+
+bool CrossNpuChecker::RecordArray::IsKernelIncomplete(std::size_t kernelIdx) const
+{
+    return kernelIdx < kernelIncomplete_.size() && kernelIncomplete_[kernelIdx];
 }
 
 void CrossNpuChecker::RecordArray::Push(SanitizerRecord const &record)
@@ -75,6 +90,25 @@ bool CrossNpuChecker::Run()
 
     sanitizer_.Init();
 
+    // 跨 NPU 竞争检测仅比较相同 kernelName 的算子，先收集记录不完整的 kernelName，
+    // 回放时跳过同名 kernel，避免基于截断的事件流产生确定性竞争结论。
+    std::set<std::string> incompleteKernelNames;
+    for (auto const &entry : recordMap_) {
+        auto const &kernels = entry.second.records_;
+        for (std::size_t kernelIdx = 0; kernelIdx < kernels.size(); ++kernelIdx) {
+            if (!entry.second.IsKernelIncomplete(kernelIdx)) {
+                continue;
+            }
+            KernelSummary kernelSummary{};
+            if (!KernelManager::Instance().Get(entry.first, kernelIdx, kernelSummary)) {
+                SAN_ERROR_LOG("Get kernel summary from kernel manager failed. deviceId: %u, kernelIdx: %zu",
+                              entry.first, kernelIdx);
+                return false;
+            }
+            incompleteKernelNames.emplace(kernelSummary.kernelName);
+        }
+    }
+
     // 按每个 device 上的每个 kernel 回放所有缓存的指令记录
     auto deviceList = DeviceManager::Instance().GetDeviceList();
     for (std::size_t deviceIdx = 0; deviceIdx < deviceList.size(); ++deviceIdx) {
@@ -99,7 +133,8 @@ bool CrossNpuChecker::Run()
                 return false;
             }
             sanitizer_.SetKernelInfo(kernelSummary);
-            if (!CheckFilter(deviceInfo, kernelSummary)) {
+            if (!CheckFilter(deviceInfo, kernelSummary) ||
+                incompleteKernelNames.count(kernelSummary.kernelName) != 0) {
                 continue;
             }
             for (auto const & r : kernel) {
@@ -118,7 +153,7 @@ bool CrossNpuChecker::Run()
     RecordPreProcess::GetInstance().Process(record, events);
     sanitizer_.Do(record, events);
 
-    DisplaySanitizerEnd();
+    DisplaySanitizerEnd(!incompleteKernelNames.empty());
     return true;
 }
 
@@ -132,7 +167,7 @@ void CrossNpuChecker::DisplaySanitizerBegin(Config const &config) const
     os << "[mssanitizer] Start cross npu racecheck." << std::endl;
 }
 
-void CrossNpuChecker::DisplaySanitizerEnd() const
+void CrossNpuChecker::DisplaySanitizerEnd(bool skippedIncomplete) const
 {
     if (detectionOstream_ == nullptr) {
         return;
@@ -141,6 +176,9 @@ void CrossNpuChecker::DisplaySanitizerEnd() const
     std::ostream &os = *detectionOstream_;
     if (errorCount_ > 0) {
         os << "[mssanitizer] Cross npu racecheck finished. See all detected errors above." << std::endl;
+    } else if (skippedIncomplete) {
+        os << "[mssanitizer] Cross npu racecheck finished. Some kernels skipped due to incomplete records."
+           << std::endl;
     } else {
         os << "[mssanitizer] Cross npu racecheck finished. No error detected." << std::endl;
     }

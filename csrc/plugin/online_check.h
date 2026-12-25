@@ -56,7 +56,7 @@ public:
       * @brief  初始化内存检测类
      */
     AICORE_FUNC_HEAD void Init(__gm__ uint8_t *memInfo, __gm__ uint8_t *memInfoSimt, __gm__ uint8_t *memInfoSimd,
-        uint64_t blockIdx);
+        uint64_t blockIdx, bool initSimt = true);
 
     /* @tparam  recordType    记录类型枚举
      * @tparam  Record        记录结构体类型
@@ -178,7 +178,7 @@ private:
 };
 
 AICORE_FUNC_HEAD void OnlineCheck::Init(__gm__ uint8_t *memInfo, __gm__ uint8_t *memInfoSimt,
-    __gm__ uint8_t *memInfoSimd, uint64_t blockIdx)
+    __gm__ uint8_t *memInfoSimd, uint64_t blockIdx, bool initSimt)
 {
     memInfo_ = memInfo;
     memInfoSimt_ = memInfoSimt;
@@ -188,8 +188,10 @@ AICORE_FUNC_HEAD void OnlineCheck::Init(__gm__ uint8_t *memInfo, __gm__ uint8_t 
     simtBlockHead_ = reinterpret_cast<__gm__ SimtRecordBlockHead *>(memInfoSimt_);
     simdBlockHead_ = reinterpret_cast<__gm__ RecordBlockHead *>(memInfoSimd_);
 #if (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510) && defined(SIMT_MODE)) || defined(__BUILD_TESTS__)
-    shadowMemory_.Init((uint64_t)(memInfoSimd + globalHead_->offsetInfo.shadowMemoryInfo.offset),
-        globalHead_->offsetInfo.shadowMemoryInfo.size, memInfo, memInfoSimt, memInfoSimd);
+    if (initSimt) {
+        shadowMemory_.Init((uint64_t)(memInfoSimd + globalHead_->offsetInfo.shadowMemoryInfo.offset),
+            globalHead_->offsetInfo.shadowMemoryInfo.size, memInfo, memInfoSimt, memInfoSimd);
+    }
 #endif
     simdBlockHead_->blockInfo.blockId = GetBlockIdx();
 }

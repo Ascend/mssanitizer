@@ -25,14 +25,34 @@
 #include "record_defs.h"
 #include "record_format.h"
 #include "runtime_context.h"
+#include "config_manager.h"
 #include "utility/cpp_future.h"
 #include "utility/log.h"
+#include "utility/ustring.h"
 
 #include "kernel_block.h"
 
 namespace {
 
 using namespace Sanitizer;
+
+inline uint64_t CalcSimdExtendCacheSize(RecordGlobalHead const &globalHead, uint64_t droppedBytes)
+{
+    if (droppedBytes == 0U) {
+        return 1U;
+    }
+    if (globalHead.supportSimt && globalHead.checkParms.cacheSize > 0U) {
+        uint64_t blockHeadSize = globalHead.offsetInfo.blockHeadSize;
+        uint64_t simdEndOffset = globalHead.offsetInfo.simtErrorInfo.offset;
+        if (simdEndOffset > blockHeadSize) {
+            // SIMT 架构下 SIMD 记录只占用 cache 的一部分，按实际可用区占总 cache 的比例换算额外 cache
+            uint64_t simdCapacity = simdEndOffset - blockHeadSize;
+            uint64_t numerator = droppedBytes * globalHead.checkParms.cacheSize;
+            return (numerator + simdCapacity - 1U) / simdCapacity;
+        }
+    }
+    return droppedBytes / MB_TO_BYTES + 1U;
+}
 
 template <typename Record>
 void CalRecordPc(Record &record)
@@ -574,7 +594,8 @@ std::unique_ptr<KernelBlock> KernelBlock::CreateKernelBlock(uint8_t const *memIn
     auto kernelBlock = MakeUnique<KernelBlock>();
     /// 溢出时，计算需要的额外size
     if (simdRecordHead->recordWriteCount < simdRecordHead->recordCount) {
-        kernelBlock->extendCacheSize_ += (simdRecordHead->offset - simdRecordHead->writeOffset) / MB_TO_BYTES + 1;
+        uint64_t droppedBytes = simdRecordHead->offset - simdRecordHead->writeOffset;
+        kernelBlock->extendCacheSize_ += CalcSimdExtendCacheSize(*recordGlobalHead, droppedBytes);
         kernelBlock->extendRecordCount_ += simdRecordHead->recordCount - simdRecordHead->recordWriteCount;
     }
     kernelBlock->recordGlobalHead_ = *recordGlobalHead;
@@ -717,11 +738,6 @@ void KernelBlock::ParseSimtErrorRecord(std::vector<KernelRecord> &kernelRecords)
             SIMT_THREAD_MAX_SIZE / SIMT_CACHE_SIZE_RATIO  / MB_TO_BYTES + 1;
         extendRecordCount_ += simtExtendRecordCount;
     }
-
-    if (extendCacheSize_ > 0) {
-        uint64_t totalSize = extendCacheSize_ + recordGlobalHead_.checkParms.cacheSize;
-        PrintCacheSizeLog(totalSize);
-    }
 }
 
 void KernelBlock::CacheDynamicRecord(uint8_t *startPtr, size_t recordCount, KernelRecord &kernelRecord, uint32_t offset) const
@@ -770,8 +786,16 @@ bool KernelBlock::ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords)
     }
     auto entryRecord = reinterpret_cast<SimtEntryRecord const*>(simtEntryHead_ + 1);
     if (simtEntryHead_->exceedSize > 0) {
-        extendCacheSize_ += simtEntryHead_->exceedSize;
-        extendRecordCount_++;
+        // 设备侧 exceedSize 的单位是字节，且额外包含一个 SimtEntryBlockHead 的大小
+        const uint64_t droppedBytes = simtEntryHead_->exceedSize > sizeof(SimtEntryBlockHead)
+            ? simtEntryHead_->exceedSize - sizeof(SimtEntryBlockHead) : simtEntryHead_->exceedSize;
+        uint64_t droppedRecords = (droppedBytes + sizeof(SimtEntryRecord) - 1) / sizeof(SimtEntryRecord);
+        if (droppedRecords == 0U) {
+            droppedRecords = 1U;
+        }
+        extendCacheSize_ += static_cast<uint64_t>(
+            droppedBytes / SIMT_ENTRY_CACHE_SIZE_RATIO / MB_TO_BYTES) + 1U;
+        extendRecordCount_ += droppedRecords;
     }
     std::vector<ShadowMemoryRecord> records;
     records.reserve(simtEntryHead_->recordWriteCount);
@@ -824,17 +848,61 @@ bool KernelBlock::ParseSimtEntryRecord(std::vector<KernelRecord> &kernelRecords)
     return true;
 }
 
+void KernelBlock::PrintCacheSizeLogIfNeeded(bool isTargetBlock)
+{
+    if (extendCacheSize_ == 0U) {
+        return;
+    }
+    if (!isTargetBlock) {
+        std::cout << "[mssanitizer] [warning] " << this->extendRecordCount_
+                  << " records lost in block " << this->blockIdx_
+                  << ", the block is not selected by --block-id and only has "
+                  << SINGLE_CHECK_OTHER_BLOCK_CACHE_SIZE
+                  << "MB cache. Please rerun without --block-id to detect all blocks." << std::endl;
+        return;
+    }
+    uint64_t totalSize = extendCacheSize_ + recordGlobalHead_.checkParms.cacheSize;
+    PrintCacheSizeLog(totalSize);
+}
+
 void KernelBlock::PrintCacheSizeLog(uint64_t totalSize)
 {
+    Config const &config = ConfigManager::Instance().Get();
+    if (config.raceCheck || config.syncCheck || config.initCheck) {
+        std::vector<std::string> disabledTools;
+        if (config.raceCheck) {
+            disabledTools.emplace_back("racecheck");
+        }
+        if (config.syncCheck) {
+            disabledTools.emplace_back("synccheck");
+        }
+        if (config.initCheck) {
+            disabledTools.emplace_back("initcheck");
+        }
+        auto identity = [](std::string const &tool) { return tool; };
+        std::cout << "[mssanitizer] [error] " << this->extendRecordCount_
+                  << " records lost in block " << this->blockIdx_
+                  << ", cache-size is insufficient, "
+                  << Utility::HumanReadableListFormat(disabledTools.cbegin(), disabledTools.cend(), identity)
+                  << " detection is disabled";
+        if (totalSize > MAX_RECORD_BUF_SIZE_EACH_BLOCK) {
+            std::cout << ", exceed the max record buffer size for each block: "
+                      << MAX_RECORD_BUF_SIZE_EACH_BLOCK;
+        } else {
+            std::cout << ", please use --cache-size=" << totalSize << " to run the operator again";
+        }
+        std::cout << "." << std::endl;
+        return;
+    }
     if (totalSize > MAX_RECORD_BUF_SIZE_EACH_BLOCK) {
         std::cout << "[mssanitizer] [error] " << this->extendRecordCount_
-                  << " records undetected in block " << this->blockIdx_
+                  << " records lost in block " << this->blockIdx_
                   <<", exceed the max record buffer size for each block: "
                   << MAX_RECORD_BUF_SIZE_EACH_BLOCK
                   << ". Some records were discarded, the detection result maybe unreliable!" << std::endl;
     } else {
         std::cout << "[mssanitizer] [warning] " << this->extendRecordCount_
-                  << " records undetected in block " << this->blockIdx_
+                  << " records lost in block " << this->blockIdx_
                   << ", please use --cache-size=" << totalSize << " to run the operator again."
                   << std::endl;
     }

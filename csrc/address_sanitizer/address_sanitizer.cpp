@@ -312,6 +312,7 @@ bool AddressSanitizer::SetDeviceInfo(DeviceInfoSummary const &deviceInfo, Config
     }
     mappingDeviceId_ = deviceInfo.deviceId;
     config_ = config;
+    initCheckDisabled_.store(false);
     // init shadow memory by chipType
     auto it = CHIP_INFO_MAP.find(deviceInfo.device);
     if (it == CHIP_INFO_MAP.end()) {
@@ -349,6 +350,7 @@ bool AddressSanitizer::ContainsGmRange(uint64_t addr, uint64_t size) const {
 
 bool AddressSanitizer::SetKernelInfo(KernelSummary const &kernelInfo)
 {
+    initCheckDisabled_.store(false);
     replayedRecords_.clear();
     replayedEventCount_ = 0;
     // 上一 kernel 可能没有 KERNEL_FINISH 就切换到新上下文（Checker::SetKernelInfo 允许），
@@ -364,7 +366,7 @@ bool AddressSanitizer::SetKernelInfo(KernelSummary const &kernelInfo)
     pipelineReplayer_.Init(kernelInfo.kernelType, deviceType_, kernelInfo.blockDim);
     pipelineReplayer_.RegisterCallback([this](ReplayerCallbackType type, const SanEvent &event) {
         if (type == ReplayerCallbackType::MEMORY_EVENT) {
-            if (config_.initCheck) {
+            if (IsInitCheckEnabled()) {
                 ++replayedEventCount_;
                 MemRecordSink sink(replayedRecords_);
                 ConvertEventRecords(event, sink);
@@ -424,10 +426,10 @@ bool AddressSanitizer::CheckRecordBeforeProcess(const SanitizerRecord &record) {
         if (record.payload.kernelRecord.recordType == RecordType::BLOCK_FINISH) {
             // 回放共享空间时 chip 状态在每个 block 结束即失效；PRIVATE 若走块内流式，
             // 必须先处理 BLOCK_FINISH 刷出的尾部事件，重置延后到 DoEvents。
-            if (!config_.initCheck || NeedsInitcheckReplay()) {
+            if (!IsInitCheckEnabled() || NeedsInitcheckReplay()) {
                 shadowMemory_->ResetChipMemory();
             }
-            if (!config_.initCheck || !StreamsPrivateMemory()) {
+            if (!IsInitCheckEnabled() || !StreamsPrivateMemory()) {
                 shadowMemory_->ResetPrivateMemory();
             }
             return true;
@@ -458,10 +460,13 @@ void AddressSanitizer::ReportErrorMsg()
     }
     CallStack::Instance().CachePcOffsets(RuntimeContext::Instance().kernelSummary_.kernelName, pcOffsets);
 
+    const bool initCheckDisabled = initCheckDisabled_.load();
     for (ReducedErrorMsg const &error : errorList) {
-        // 仅屏蔽“未初始化读”告警，其它类型（越界/对齐等）照常上报
-        if (config_.initCheck && error.errorMsg.type == MemErrorType::UNINITIALIZED_READ &&
-            uninitCheckSkipInstrs.count(error.errorMsg.auxData.recordType) != 0) {
+        // 仅屏蔽“未初始化读”告警，其它类型（越界/对齐等）照常上报；
+        // initcheck 因记录不完整被关闭时，过滤已残留的未初始化告警。
+        if (error.errorMsg.type == MemErrorType::UNINITIALIZED_READ &&
+            (initCheckDisabled ||
+             (config_.initCheck && uninitCheckSkipInstrs.count(error.errorMsg.auxData.recordType) != 0))) {
             continue;
         }
         msgFunc_(GetNotifyLv(error.errorMsg.type), [&error](void) {
@@ -483,19 +488,20 @@ bool AddressSanitizer::SwitchToScope(BoundsCheckScope scope)
 
 ErrorMsgList AddressSanitizer::ScopeDoAction(AsanAction& action)
 {
+    const Config config = GetEffectiveConfig();
     switch (boundsCheckScope_) {
         case AddressSanitizer::BoundsCheckScope::DFX:
-            return action.doAction(*shadowMemory_, boundsCheckDfx_, config_, false);
+            return action.doAction(*shadowMemory_, boundsCheckDfx_, config, false);
         case AddressSanitizer::BoundsCheckScope::BYPASS: {
             // bypass第一次处理时先忽略shadowMemory，保证boundsCheck free时能获取到size，以防漏报；
-            ErrorMsgList dfxError = action.doAction(*shadowMemory_, boundsCheckDfx_, config_, true);
-            ErrorMsgList rtError = action.doAction(*shadowMemory_, boundsCheckRuntime_, config_, false);
+            ErrorMsgList dfxError = action.doAction(*shadowMemory_, boundsCheckDfx_, config, true);
+            ErrorMsgList rtError = action.doAction(*shadowMemory_, boundsCheckRuntime_, config, false);
             dfxError.reserve(dfxError.size() + rtError.size());
             dfxError.insert(dfxError.end(), rtError.begin(), rtError.end());
             return dfxError;
         }
         default:
-            return action.doAction(*shadowMemory_, boundsCheckRuntime_, config_, false);
+            return action.doAction(*shadowMemory_, boundsCheckRuntime_, config, false);
     }
 }
 
@@ -622,7 +628,7 @@ void AddressSanitizer::SetPermission(MemRegionPermissionDesc const &desc)
 void AddressSanitizer::ConvertEventsToRecords(EventRange events, std::vector<MemOpRecord> &records) {
     size_t numRecords = GetRecordsNum(events);
     records.reserve(numRecords);
-    if (config_.initCheck) {
+    if (IsInitCheckEnabled()) {
         // Preserve append-and-merge behavior for an existing prefix.
         MergeRecords(records);
         MemRecordSink sink(records);
@@ -673,18 +679,39 @@ void AddressSanitizer::Do(const SanitizerRecord &record, const std::vector<SanEv
     DoEvents(record, EventRange(events));
 }
 
+bool AddressSanitizer::IsInitCheckEnabled() const {
+    return config_.initCheck && !initCheckDisabled_.load();
+}
+
+Config AddressSanitizer::GetEffectiveConfig() const {
+    Config config = config_;
+    if (initCheckDisabled_.load()) {
+        config.initCheck = false;
+    }
+    return config;
+}
+
+void AddressSanitizer::DisableInitCheck() {
+    initCheckDisabled_.store(true);
+}
+
 bool AddressSanitizer::NeedsInitcheckReplay() const {
     // scalar PRIVATE 访问已有块内程序序；选中其他地址空间时仍需同步回放。
+    const Config config = GetEffectiveConfig();
+    if (!config.initCheck) {
+        return false;
+    }
     const uint32_t mask = ConfigManager::Instance().GetInitcheckAddressSpaceMask();
-    return config_.initCheck && (mask & ~InitcheckAddressSpaceBit(AddressSpace::PRIVATE)) != 0U;
+    return (mask & ~InitcheckAddressSpaceBit(AddressSpace::PRIVATE)) != 0U;
 }
 
 bool AddressSanitizer::StreamsPrivateMemory() const {
     // PRIVATE 为核内私有数据，块内即有程序序，不需要跟随共享空间同步回放。
-    if (!config_.initCheck) {
+    const Config config = GetEffectiveConfig();
+    if (!config.initCheck) {
         return false;
     }
-    const uint32_t mask = GetEffectiveInitcheckAddressSpaceMask(config_,
+    const uint32_t mask = GetEffectiveInitcheckAddressSpaceMask(config,
         ConfigManager::Instance().GetInitcheckAddressSpaceMask(), InitcheckFilterScope::ADDRESS_SANITIZER_EVENTS);
     return IsInitcheckAddressSpaceEnabled(mask, AddressSpace::PRIVATE);
 }
@@ -694,6 +721,7 @@ void AddressSanitizer::DoEvents(const SanitizerRecord &record, EventRange events
         return SetPermission(record.payload.permissionDesc);
     }
 
+    const Config effectiveConfig = GetEffectiveConfig();
     const bool replay = NeedsInitcheckReplay();
     const bool streamPrivate = StreamsPrivateMemory();
     // PRIVATE 即使在回放模式下也按块流式处理，尾部事件处理完后再清理块内状态。
@@ -731,7 +759,7 @@ void AddressSanitizer::DoEvents(const SanitizerRecord &record, EventRange events
     // 共享空间初始化检测需按同步关系回放；PRIVATE 为核内私有数据，块内即有程序序，始终流式处理。
     if (replay) {
         const uint32_t mask = GetEffectiveInitcheckAddressSpaceMask(
-            config_, ConfigManager::Instance().GetInitcheckAddressSpaceMask(),
+            effectiveConfig, ConfigManager::Instance().GetInitcheckAddressSpaceMask(),
             InitcheckFilterScope::ADDRESS_SANITIZER_EVENTS);
         if (streamPrivate) {
             // 按记录块隔离 PRIVATE 记录，避免与跨指令的相邻记录合并后报告错误的源码位置。
@@ -776,7 +804,7 @@ void AddressSanitizer::DoEvents(const SanitizerRecord &record, EventRange events
 
     // 仅复用当前批次的转换缓冲区，不累计整 kernel 的内存访问记录。
     replayedRecords_.clear();
-    const uint32_t mask = GetEffectiveInitcheckAddressSpaceMask(config_,
+    const uint32_t mask = GetEffectiveInitcheckAddressSpaceMask(effectiveConfig,
         ConfigManager::Instance().GetInitcheckAddressSpaceMask(), InitcheckFilterScope::ADDRESS_SANITIZER_EVENTS);
     if (mask == INITCHECK_ALL_ADDRESS_SPACES) {
         ConvertEventsToRecords(events, replayedRecords_);
@@ -837,6 +865,7 @@ void AddressSanitizer::DoWithLocalTensor(const MstxRecord &record, const std::ve
         AddLocalTensorBound(boundsCheckW, record.interface.mstxDataCopyPadV2Desc.dst);
     }
 
+    const Config config = GetEffectiveConfig();
     for (MemOpRecord const& r : records) {
         if (r.type != MemOpType::LOAD && r.type != MemOpType::STORE) {
             SAN_WARN_LOG("Invalid MemOpType %s in local tensor address sanitizer", ToString(r.type).c_str());
@@ -849,7 +878,7 @@ void AddressSanitizer::DoWithLocalTensor(const MstxRecord &record, const std::ve
 
         BoundsCheck &boundsCheck = r.type == MemOpType::LOAD ? boundsCheckR : boundsCheckW;
         auto action = AsanActionFactory::CreateAsanAction(r);
-        ErrorMsgList errors = action.doAction(*shadowMemory_, boundsCheck, config_, true);
+        ErrorMsgList errors = action.doAction(*shadowMemory_, boundsCheck, config, true);
         for (auto const &error : errors) {
             this->errorBuffer_.Add(error);
         }

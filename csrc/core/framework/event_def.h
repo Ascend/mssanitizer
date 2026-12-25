@@ -102,6 +102,8 @@ enum class FftsSyncMode : uint8_t {
 
 struct SanitizerControlInfo {
     SanitizerControlType type;
+    // KERNEL_FINISH 携带：本 kernel 存在被截断/无法解析的记录，依赖完整事件流的结论不可靠
+    bool recordIncomplete{false};
 };
 
 // 指令大类，检测算法按类别制定策略

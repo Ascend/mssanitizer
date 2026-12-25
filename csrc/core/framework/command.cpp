@@ -280,8 +280,14 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
 {
     RuntimeContext &runtimeContext = RuntimeContext::Instance();
     auto memInfo = static_cast<uint8_t const *>(static_cast<void const *>(payload.buf));
+    auto *recordArray = crossNpuChecker.GetRecordArrayForCollection(runtimeContext.GetDeviceId());
     auto kernelBlock = KernelBlock::CreateKernelBlock(memInfo, payload.len, runtimeContext.currentBlockIdx_);
     if (kernelBlock == nullptr) {
+        // 无法解析的 block 同样意味着当前 kernel 记录不完整
+        runtimeContext.kernelDecodeState_->recordIncomplete = true;
+        if (recordArray != nullptr) {
+            recordArray->MarkCurrentKernelIncomplete();
+        }
         ++runtimeContext.currentBlockIdx_;
         return;
     }
@@ -293,7 +299,6 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
     // 为 BLOCK_FINISH 和 KERNEL_FINISH 预留位置，避免追加结束标记时触发大批次扩容复制。
     records.reserve(recordNum + FINISH_RECORD_RESERVE);
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
-    auto *recordArray = crossNpuChecker.GetRecordArrayForCollection(runtimeContext.GetDeviceId());
     while (kernelBlock->NextSimd(sanitizerRecord.payload.kernelRecord)) {
         records.emplace_back(sanitizerRecord);
         if (recordArray != nullptr) {
@@ -301,7 +306,9 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
         }
 
         // 如果simd记录为SIMT_CALL，则当前记录后插入simt_entry动态记录，将记录执行序还原为发射序
-        if (sanitizerRecord.payload.kernelRecord.recordType == RecordType::SIMT_CALL) {
+        // 非目标核没有SIMT/shadow区域，不解析simt_entry，避免非目标核SIMT_CALL触发误报
+        if (sanitizerRecord.payload.kernelRecord.recordType == RecordType::SIMT_CALL &&
+            checker.IsTargetBlock(runtimeContext.currentBlockIdx_)) {
             if (kernelBlock->GetRecordBlockHead().blockInfo.simtEndCount !=
                 kernelBlock->GetRecordBlockHead().blockInfo.simtCallCount) {
                 SAN_ERROR_LOG("parse simt entry error, simtEndCount:%u, simtCallCount:%u, serialNo:%lu",
@@ -322,13 +329,26 @@ void HandleKernelBlock(Checker &checker, CrossNpuChecker &crossNpuChecker,
     }
 
     /// 当device支持simt并且是目标核的情况下才解析simt指令，否则会内存越界
+    std::vector<KernelRecord> simtErrorRecords;
     if (checker.SupportSimt() && checker.IsTargetBlock(runtimeContext.currentBlockIdx_)) {
-        std::vector<KernelRecord> kernelRecords;
-        kernelBlock->ParseSimtErrorRecord(kernelRecords);
-        for (const auto &record : kernelRecords) {
-            sanitizerRecord.payload.kernelRecord = record;
-            checker.Do(sanitizerRecord);
+        kernelBlock->ParseSimtErrorRecord(simtErrorRecords);
+    }
+
+    // SIMD 记录溢出在非 SIMT 架构或非目标核上同样可能发生，且会导致 synccheck 卡死等误判，
+    // 因此在所有可能的溢出源都统计完成后统一打印一次 cache-size 提示
+    kernelBlock->PrintCacheSizeLogIfNeeded(checker.IsTargetBlock(runtimeContext.currentBlockIdx_));
+    if (kernelBlock->HasRecordLoss()) {
+        // 记录截断后事件流不完整，后续 kernel 级卡死/配对结论需降级为不确定
+        runtimeContext.kernelDecodeState_->recordIncomplete = true;
+        if (recordArray != nullptr) {
+            recordArray->MarkCurrentKernelIncomplete();
         }
+    }
+
+    // 在线错误记录需要在记录完整性判定之后分发，确保记录不完整时 racecheck/synccheck 同样关闭检测
+    for (const auto &record : simtErrorRecords) {
+        sanitizerRecord.payload.kernelRecord = record;
+        checker.Do(sanitizerRecord);
     }
 
     // report block finish

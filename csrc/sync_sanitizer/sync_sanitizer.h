@@ -61,6 +61,7 @@ private:
     std::vector<ErrorEvent> syncThreadsInfo_;   // sync_threads使用错误的online_error信息
     std::vector<ErrorEvent> stuckEvents_; // PipelineReplayer 回调收集的卡死事件
     bool isFinished_{false};
+    bool recordIncomplete_{false}; // 本 kernel 记录存在截断/解析失败，卡死与配对结论不下定论
 };
 }
 

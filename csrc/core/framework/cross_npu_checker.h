@@ -47,12 +47,23 @@ public:
          */
         void Push(SanitizerRecord const &record);
 
+        /**
+         * @brief 标记当前 kernel 的记录存在截断或解析失败
+         */
+        void MarkCurrentKernelIncomplete();
+
+        /**
+         * @brief 判断指定 kernel 的记录是否不完整
+         */
+        bool IsKernelIncomplete(std::size_t kernelIdx) const;
+
 #if defined(__BUILD_TESTS__)
         std::vector<std::vector<SanitizerRecord>> &GetRecords() { return records_; }
 #endif
 
     private:
         std::vector<std::vector<SanitizerRecord>> records_;
+        std::vector<bool> kernelIncomplete_;
     };
 
     using RecordMap = std::unordered_map<uint32_t, RecordArray>;
@@ -88,7 +99,7 @@ public:
 
 private:
     inline void DisplaySanitizerBegin(Config const &config) const;
-    inline void DisplaySanitizerEnd() const;
+    inline void DisplaySanitizerEnd(bool skippedIncomplete) const;
     bool CheckFilter(DeviceInfoSummary const &deviceInfo, KernelSummary const &kernelSummary) const;
 
 private:

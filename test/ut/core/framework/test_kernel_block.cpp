@@ -20,10 +20,21 @@
 
 #define private public
 #include "core/framework/kernel_block.h"
+#include "core/framework/config_manager.h"
 #include "core/framework/record_defs.h"
 #undef private
 
 using namespace Sanitizer;
+
+namespace {
+class ScopedConfigManager {
+public:
+    ScopedConfigManager() : saved_(ConfigManager::Instance().Get()) {}
+    ~ScopedConfigManager() { ConfigManager::Instance().Set(saved_); }
+private:
+    Config saved_;
+};
+} // namespace
 
 class TestKernelBlock : public testing::Test {
 protected:
@@ -454,6 +465,154 @@ TEST_F(TestKernelBlock, NextSimd_AllPaths)
     EXPECT_FALSE(kb->NextSimd(kr));
 }
 
+// 测试 SIMD 溢出提示：覆盖目标核、非目标核、无溢出与超过单核上限场景
+TEST_F(TestKernelBlock, PrintCacheSizeLogIfNeeded_SimdOverflowPaths)
+{
+    auto build = [this](uint32_t blockIdx, uint64_t cacheSize, uint64_t writeCount,
+        uint64_t droppedRecords, uint64_t droppedMB, std::vector<uint8_t> &buffer) {
+        uint64_t memSize = 0;
+        buffer = CreateValidMemBuffer(memSize, blockIdx);
+        auto *globalHead = reinterpret_cast<RecordGlobalHead *>(buffer.data());
+        globalHead->supportSimt = false;
+        globalHead->checkParms.cacheSize = cacheSize;
+        auto *blockHead = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+        blockHead->recordCount = writeCount + droppedRecords;
+        blockHead->recordWriteCount = writeCount;
+        blockHead->offset = blockHead->writeOffset + droppedMB * MB_TO_BYTES;
+        auto kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, blockIdx);
+        EXPECT_NE(kb, nullptr);
+        return kb;
+    };
+    std::vector<uint8_t> buffer;
+    auto kb = build(3, 0, 5, 4, 2, buffer);
+    EXPECT_EQ(kb->extendCacheSize_, 3U);
+    EXPECT_EQ(kb->extendRecordCount_, 4U);
+    EXPECT_TRUE(kb->HasRecordLoss());
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    auto output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("[mssanitizer] [warning] 4 records lost in block 3"), std::string::npos);
+    EXPECT_NE(output.find("please use --cache-size=3 to run the operator again."), std::string::npos);
+    kb = build(1, 0, 5, 5, 2, buffer);
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded(false);
+    output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("5 records lost in block 1"), std::string::npos);
+    EXPECT_NE(output.find("rerun without --block-id"), std::string::npos);
+    EXPECT_EQ(output.find("--cache-size="), std::string::npos);
+    kb = build(0, 0, 5, 0, 0, buffer);
+    EXPECT_EQ(kb->extendCacheSize_, 0U);
+    EXPECT_FALSE(kb->HasRecordLoss());
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    EXPECT_TRUE(testing::internal::GetCapturedStdout().empty());
+    kb = build(0, MAX_RECORD_BUF_SIZE_EACH_BLOCK, 5, 1, 1, buffer);
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("[mssanitizer] [error] 1 records lost in block 0"), std::string::npos);
+    EXPECT_NE(output.find("exceed the max record buffer size for each block"), std::string::npos);
+}
+
+// 测试 SIMT 架构下 SIMD 记录只占部分 cache 时，额外 cache 按实际可用区比例换算
+TEST_F(TestKernelBlock, CreateKernelBlock_SimtSimdOverflowCacheSize)
+{
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 0);
+    auto *globalHead = reinterpret_cast<RecordGlobalHead *>(buffer.data());
+    auto *blockHead = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+    globalHead->supportSimt = true;
+    globalHead->checkParms.cacheSize = 100;
+    globalHead->offsetInfo.blockHeadSize = sizeof(RecordBlockHead);
+    globalHead->offsetInfo.simtErrorInfo.offset = sizeof(RecordBlockHead) + 30 * MB_TO_BYTES;
+    blockHead->recordCount = 10;
+    blockHead->recordWriteCount = 5;
+    blockHead->offset = blockHead->writeOffset + 3 * MB_TO_BYTES;
+    auto kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
+    ASSERT_NE(kb, nullptr);
+    EXPECT_EQ(kb->extendCacheSize_, 10U); // 3MB / (30/100) = 10MB
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    EXPECT_NE(testing::internal::GetCapturedStdout().find("please use --cache-size=110"),
+        std::string::npos);
+}
+
+// 测试 SIMT entry 溢出：exceedSize 按字节换算为 cache-size 与丢弃记录数
+TEST_F(TestKernelBlock, ParseSimtEntryRecord_ExceedSize)
+{
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 0);
+    auto *blockHead = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+    blockHead->recordCount = 5;
+    blockHead->recordWriteCount = 5;
+    blockHead->offset = blockHead->writeOffset;
+    auto kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
+    ASSERT_NE(kb, nullptr);
+    ASSERT_NE(kb->simtEntryHead_, nullptr);
+    auto *entryHead = const_cast<SimtEntryBlockHead *>(kb->simtEntryHead_);
+    entryHead->recordCount = 0; entryHead->recordWriteCount = 0;
+    entryHead->exceedSize = sizeof(SimtEntryBlockHead) + 3 * sizeof(OnlineShadowMemory::SimtEntryRecord);
+    std::vector<KernelRecord> records;
+    ASSERT_TRUE(kb->ParseSimtEntryRecord(records));
+    EXPECT_EQ(kb->extendRecordCount_, 3U);
+    EXPECT_EQ(kb->extendCacheSize_, 1U);
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("[mssanitizer] [warning] 3 records lost in block 0"), std::string::npos);
+    EXPECT_NE(output.find("please use --cache-size=1 to run the operator again."), std::string::npos);
+}
+
+// 测试不同工具配置下的 cache-size 提示级别与关闭检测说明
+TEST_F(TestKernelBlock, PrintCacheSizeLogIfNeeded_ToolConfigs)
+{
+    uint64_t memSize = 0;
+    auto buffer = CreateValidMemBuffer(memSize, 3);
+    auto *blockHead = reinterpret_cast<RecordBlockHead *>(buffer.data() + sizeof(RecordGlobalHead));
+    blockHead->recordCount = 9;
+    blockHead->recordWriteCount = 5;
+    blockHead->offset = blockHead->writeOffset + 2 * MB_TO_BYTES;
+    auto kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 3);
+    ASSERT_NE(kb, nullptr);
+    auto printWithConfig = [&kb](bool mem, bool race, bool sync, bool init) {
+        ScopedConfigManager guard;
+        auto &config = ConfigManager::Instance().Get();
+        config.memCheck = mem;
+        config.raceCheck = race;
+        config.syncCheck = sync;
+        config.initCheck = init;
+        testing::internal::CaptureStdout();
+        kb->PrintCacheSizeLogIfNeeded();
+        return testing::internal::GetCapturedStdout();
+    };
+    struct ToolCase { bool mem, race, sync, init; const char *expect; };
+    const ToolCase cases[] = {
+        {false, true, false, false, "racecheck detection is disabled"},
+        {false, false, true, false, "synccheck detection is disabled"},
+        {true, false, false, true, "initcheck detection is disabled"},
+        {false, true, true, false, "racecheck and synccheck detection is disabled"},
+        {true, true, false, true, "racecheck and initcheck detection is disabled"},
+        {true, false, true, true, "synccheck and initcheck detection is disabled"},
+        {true, true, true, true, "racecheck, synccheck and initcheck detection is disabled"},
+    };
+    for (const auto &c : cases) {
+        auto output = printWithConfig(c.mem, c.race, c.sync, c.init);
+        EXPECT_NE(output.find("[mssanitizer] [error] 4 records lost in block 3"), std::string::npos)
+            << output;
+        EXPECT_NE(output.find("cache-size is insufficient"), std::string::npos) << output;
+        EXPECT_NE(output.find(c.expect), std::string::npos) << output;
+        EXPECT_EQ(output.find("memcheck detection is disabled"), std::string::npos) << output;
+        EXPECT_NE(output.find("please use --cache-size=3 to run the operator again."),
+            std::string::npos) << output;
+    }
+    auto output = printWithConfig(true, false, false, false);
+    EXPECT_NE(output.find("[mssanitizer] [warning] 4 records lost in block 3"), std::string::npos)
+        << output;
+    EXPECT_NE(output.find("please use --cache-size=3 to run the operator again."), std::string::npos)
+        << output;
+    EXPECT_EQ(output.find("detection is disabled"), std::string::npos) << output;
+}
+
 // 测试 ParseSimtErrorRecord：空记录 / 正常解析 / 溢出三条路径
 TEST_F(TestKernelBlock, ParseSimtErrorRecord_AllPaths)
 {
@@ -488,8 +647,14 @@ TEST_F(TestKernelBlock, ParseSimtErrorRecord_AllPaths)
     kb = KernelBlock::CreateKernelBlock(buffer.data(), memSize, 0);
     ASSERT_NE(kb, nullptr);
     records.clear();
+    testing::internal::CaptureStdout();
     kb->ParseSimtErrorRecord(records);
+    EXPECT_TRUE(testing::internal::GetCapturedStdout().empty());
     EXPECT_GT(kb->extendCacheSize_, 0U);
+    testing::internal::CaptureStdout();
+    kb->PrintCacheSizeLogIfNeeded();
+    EXPECT_NE(testing::internal::GetCapturedStdout().find("please use --cache-size="),
+        std::string::npos);
 }
 
 // 测试 CacheDynamicRecord：基础缓存

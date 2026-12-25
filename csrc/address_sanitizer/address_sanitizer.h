@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <cstdint>
+#include <atomic>
 #include <unordered_set>
 #include "bounds_check.h"
 #include "shadow_memory.h"
@@ -49,6 +50,7 @@ public:
     bool CheckRecordBeforeProcess(const SanitizerRecord &record) override;
     void RegisterNotifyFunc(const MSG_FUNC &func) override;
     void Exit() override;
+    void DisableInitCheck() override;
     // 查询本设备当前选用的 GM 内存范围表是否完整允许指定读写访问；调用方负责并发保护
     bool CheckExistingGmRange(uint64_t addr, uint64_t size, AccessType accessType) const;
     // 建立共享映射时只检查运行库登记的 GM 范围，访问权限在实际访存时检查
@@ -86,12 +88,15 @@ private:
     void AlertGMAddrOutOfBoundError(MemOpRecord memoryRecord);
     void SetPermission(MemRegionPermissionDesc const &desc);
     void ConvertEventsToRecords(EventRange events, std::vector<MemOpRecord> &records);
+    bool IsInitCheckEnabled() const;
+    Config GetEffectiveConfig() const;
     bool NeedsInitcheckReplay() const;
     bool StreamsPrivateMemory() const;
 
     std::unique_ptr<ShadowMemory> shadowMemory_;
     MSG_FUNC msgFunc_;
     Config config_;
+    std::atomic_bool initCheckDisabled_{false};
     ErrorBuffer errorBuffer_;
     BoundsCheckScope boundsCheckScope_;
     BoundsCheckScope historyBoundsCheckScope_;

@@ -142,8 +142,15 @@ public:
 TEST_F(TestCrossNpuChecker, record_array_create_new_kernel_expect_success)
 {
     CrossNpuChecker::RecordArray recordArray;
+    recordArray.MarkCurrentKernelIncomplete();
     recordArray.CreateNewKernel();
     ASSERT_EQ(recordArray.GetRecords().size(), 1);
+    EXPECT_FALSE(recordArray.IsKernelIncomplete(0));
+
+    recordArray.MarkCurrentKernelIncomplete();
+    recordArray.CreateNewKernel();
+    EXPECT_TRUE(recordArray.IsKernelIncomplete(0));
+    EXPECT_FALSE(recordArray.IsKernelIncomplete(1));
 }
 
 TEST_F(TestCrossNpuChecker, record_array_push_record_expect_success)
@@ -214,11 +221,6 @@ TEST_F(TestCrossNpuChecker, check_records_on_same_device_expect_report_nothing)
 
 TEST_F(TestCrossNpuChecker, check_records_on_different_device_expect_report_correct_races)
 {
-    Config config{};
-    CrossNpuChecker checker(config);
-    std::ostringstream oss;
-    checker.SetDetectionInfo(LogLv::ERROR, oss);
-
     SanitizerRecord record{};
     record.version = RecordVersion::KERNEL_RECORD;
     record.payload.kernelRecord.recordType = RecordType::STORE;
@@ -232,14 +234,29 @@ TEST_F(TestCrossNpuChecker, check_records_on_different_device_expect_report_corr
     DeviceManager::Instance().GetSharedMemorySpans(0).Union({storeRecord.addr, storeRecord.addr + storeRecord.size});
     DeviceManager::Instance().GetSharedMemorySpans(1).Union({storeRecord.addr, storeRecord.addr + storeRecord.size});
 
-    checker.GetRecordArray(0).CreateNewKernel();
-    checker.GetRecordArray(0).Push(record);
-    checker.GetRecordArray(1).CreateNewKernel();
-    checker.GetRecordArray(1).Push(record);
-    checker.Run();
+    for (bool incomplete : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "incomplete=" << incomplete);
+        Config config{};
+        CrossNpuChecker checker(config);
+        std::ostringstream oss;
+        checker.SetDetectionInfo(LogLv::ERROR, oss);
+        checker.GetRecordArray(0).CreateNewKernel();
+        checker.GetRecordArray(0).Push(record);
+        checker.GetRecordArray(1).CreateNewKernel();
+        checker.GetRecordArray(1).Push(record);
+        if (incomplete) {
+            checker.GetRecordArray(1).MarkCurrentKernelIncomplete();
+        }
+        checker.Run();
 
-    ASSERT_NE(oss.str().find("ERROR: Potential WAW hazard detected at GM"), std::string::npos);
-    ASSERT_NE(oss.str().find("See all detected errors above"), std::string::npos);
+        if (incomplete) {
+            ASSERT_EQ(oss.str().find("ERROR"), std::string::npos);
+            ASSERT_NE(oss.str().find("skipped due to incomplete records"), std::string::npos);
+        } else {
+            ASSERT_NE(oss.str().find("ERROR: Potential WAW hazard detected at GM"), std::string::npos);
+            ASSERT_NE(oss.str().find("See all detected errors above"), std::string::npos);
+        }
+    }
 }
 
 } // namespace SanitizerTest

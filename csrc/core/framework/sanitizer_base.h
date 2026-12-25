@@ -52,6 +52,8 @@ public:
     virtual bool CheckRecordBeforeProcess(const SanitizerRecord &record) = 0;
     virtual void RegisterNotifyFunc(const MSG_FUNC &func) = 0;
     virtual void Exit() = 0;
+    // 记录不完整时关闭 initcheck 检测，memcheck 等其他检测继续执行
+    virtual void DisableInitCheck() {}
 };
 
 // SanitizerFactory类作用是根据输入mode创建对应的sanitizer对象
