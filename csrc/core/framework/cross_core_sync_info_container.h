@@ -140,6 +140,8 @@ private:
 private:
     uint32_t maxBlockNum_ = 0;
     KernelType kernelType_{};
+    // MIX 仅在具备 AIV/AIC 子块的架构上展开，310P 等非分离架构按同构核处理
+    bool needExpandBlockDim_ = false;
     // 硬件架构原生每组 AIV 数与总子核槽数（910B/950: 2/3；960: 1/2）
     uint8_t defaultVecSubBlockDim_ = C220_VEC_SUB_BLOCKDIM;
     uint8_t mixSubBlockDim_ = C220_MIX_SUB_BLOCKDIM;

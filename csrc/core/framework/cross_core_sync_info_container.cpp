@@ -23,6 +23,8 @@ void CrossCoreSyncInfoContainer::Init(uint32_t blockNum, KernelType kernelType, 
 {
     maxBlockNum_ = blockNum;
     kernelType_ = kernelType;
+    needExpandBlockDim_ = deviceType == DeviceType::INVALID ||
+        (kernelType == KernelType::MIX && HasSubBlocks(deviceType));
     defaultVecSubBlockDim_ = Sanitizer::GetVecSubBlockDim(deviceType);
     mixSubBlockDim_ = Sanitizer::GetMixSubBlockDim(deviceType);
     // 跨 kernel 复用时，残留的 set 会让本 kernel 的 wait 被过期 set 满足（导致漏报），必须整体清空：
@@ -40,7 +42,7 @@ bool CrossCoreSyncInfoContainer::IsAicBlock(uint32_t blockIndex) const
 {
     if (kernelType_ == KernelType::AICUBE) {
         return true;
-    } else if (kernelType_ == KernelType::MIX) {
+    } else if (kernelType_ == KernelType::MIX && needExpandBlockDim_) {
         return blockIndex % mixSubBlockDim_ == defaultVecSubBlockDim_;
     }
     return false;
@@ -48,7 +50,7 @@ bool CrossCoreSyncInfoContainer::IsAicBlock(uint32_t blockIndex) const
 
 uint32_t CrossCoreSyncInfoContainer::GetAIVCount()
 {
-    if (kernelType_ == KernelType::MIX) {
+    if (kernelType_ == KernelType::MIX && needExpandBlockDim_) {
         // vec 子核数必须用实际上报值：__mix__(0,1) 或 A6 原生 1:1 只有 1 个，按固定 2 算会让全 AIV 阻塞到齐数异常。
         uint8_t effectiveVecSub = std::min(vecSubBlockDim_, defaultVecSubBlockDim_);
         return maxBlockNum_ / mixSubBlockDim_ * effectiveVecSub;
@@ -58,7 +60,7 @@ uint32_t CrossCoreSyncInfoContainer::GetAIVCount()
 
 uint32_t CrossCoreSyncInfoContainer::GetAICCount()
 {
-    if (kernelType_ == KernelType::MIX) {
+    if (kernelType_ == KernelType::MIX && needExpandBlockDim_) {
         return maxBlockNum_ / mixSubBlockDim_;
     }
     return maxBlockNum_;
@@ -124,7 +126,8 @@ void CrossCoreSyncInfoContainer::SetMode0SyncInfo(uint8_t flagId, uint32_t block
 // mode1:group内AIV->AIV
 void CrossCoreSyncInfoContainer::SetMode1SyncInfo(uint8_t flagId, uint32_t blockIdx, const VectorTime &vectorTime)
 {
-    if (IsAicBlock(blockIdx) || defaultVecSubBlockDim_ <= 1U) {
+    if ((kernelType_ == KernelType::MIX && !needExpandBlockDim_) || IsAicBlock(blockIdx) ||
+        defaultVecSubBlockDim_ <= 1U) {
         return;
     }
     // 同group对端AIV blockIdx
@@ -146,6 +149,10 @@ void CrossCoreSyncInfoContainer::SetMode2SyncInfo(uint8_t flagId, uint32_t block
 {
     if (vecSubBlockDim == 0) {
         SAN_WARN_LOG("Set SyncInfo Mode 2 failed due to VecSubBlockDim error");
+        return;
+    }
+
+    if (kernelType_ == KernelType::MIX && !needExpandBlockDim_) {
         return;
     }
 
@@ -204,6 +211,11 @@ void CrossCoreSyncInfoContainer::SetMode4SyncInfo(uint8_t syncId, uint32_t block
         SAN_WARN_LOG("Set SyncInfo Mode 4 failed due to VecSubBlockDim error");
         return;
     }
+
+    if (kernelType_ == KernelType::MIX && !needExpandBlockDim_) {
+        return;
+    }
+
     // AIV（及 A6 原生 1:1 下的 AIC）syncID 超过 15 时硬件截断高 bit，同步截断以避免死锁误报
     if ((!IsAicBlock(blockIdx) || defaultVecSubBlockDim_ == 1U) && syncId >= 16) {
         AddFlagIdWarnInfo(syncId, loc, serialNo);

@@ -26,6 +26,25 @@
 
 using namespace Sanitizer;
 
+// 测试场景：310P 使用 C310 类寄存器槽位上限。
+// 测试预期：寄存器索引边界覆盖 310P 的 108 槽位配置，避免回退到 C220 物理核范围。
+TEST(Recorder, c310_register_index_boundary)
+{
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
+    EXPECT_TRUE(CheckRegIdxValid(0));
+    EXPECT_TRUE(CheckRegIdxValid(A6_MAXCORE_NUM - 1));
+    EXPECT_FALSE(CheckRegIdxValid(A6_MAXCORE_NUM));
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 2002 || __NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+    EXPECT_TRUE(CheckRegIdxValid(0));
+    EXPECT_TRUE(CheckRegIdxValid(C310_A5_MAXCORE_NUM - 1));
+    EXPECT_FALSE(CheckRegIdxValid(C310_A5_MAXCORE_NUM));
+#else
+    EXPECT_TRUE(CheckRegIdxValid(0));
+    EXPECT_TRUE(CheckRegIdxValid(C220_A2_OR_A3_EVEN_DEVICE_VEC_PHYS_CORE_END_IDS));
+    EXPECT_FALSE(CheckRegIdxValid(C220_A2_OR_A3_EVEN_DEVICE_VEC_PHYS_CORE_END_IDS + 1));
+#endif
+}
+
 void AssertEqual(UnaryOpRecord const &lhs, UnaryOpRecord const &rhs)
 {
     ASSERT_EQ(lhs.dst,             rhs.dst);

@@ -679,7 +679,7 @@ AICORE_FUNC_HEAD bool CheckRegIdxValid(int64_t regIdx)
 {
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
     return (regIdx >= 0) && (regIdx < A6_MAXCORE_NUM);
-#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
+#elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 2002 || __NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510)
     return (regIdx >= 0) && (regIdx < C310_A5_MAXCORE_NUM);
 #else
     return (regIdx >= 0) && (regIdx <= C220_A2_OR_A3_EVEN_DEVICE_VEC_PHYS_CORE_END_IDS);
@@ -693,7 +693,7 @@ AICORE_FUNC_HEAD int64_t GetRegisterIdx()
 
 #if defined(__CCE_IS_AICORE__) && __CCE_IS_AICORE__ == 1
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__) || \
-    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
+    (defined(__NPU_ARCH__) && (__NPU_ARCH__ == 2002 || __NPU_ARCH__ == 3101 || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201))
 #ifdef SIMT_MODE
     coreId = __cce_simt_get_COREID();
 #else

@@ -64,6 +64,45 @@ TEST(CrossCoreSyncInfoContainer, set_ffts_mode0_and_wait_flag_dev_expect_success
     ASSERT_EQ(vt.Get(0), 4U);
 }
 
+// 测试场景：310P 是非分离架构，MIX kernel 的每个 block 都是同构核。
+// 测试预期：mode0 需要等待全部 block，不按 C220 的 AIV/AIC 子块布局拆分参与者。
+TEST(CrossCoreSyncInfoContainer, mix_on_310p_uses_all_blocks_for_mode0)
+{
+    CrossCoreSyncInfoContainer syncContainer;
+    syncContainer.Init(8, KernelType::MIX, DeviceType::ASCEND_310P);
+    VectorTime vt;
+
+    for (uint32_t block = 0; block < 7; ++block) {
+        syncContainer.SetBlockSyncInfo(0, FftsSyncMode::MODE0, block, vt);
+    }
+    vt = Uniform(0);
+    EXPECT_FALSE(syncContainer.GetBlockSyncInfo(0, 7, vt));
+
+    syncContainer.SetBlockSyncInfo(0, FftsSyncMode::MODE0, 7, Uniform(5));
+    vt = Uniform(0);
+    EXPECT_TRUE(syncContainer.GetBlockSyncInfo(0, 0, vt));
+    EXPECT_EQ(vt.Get(0), 5U);
+}
+
+// 测试场景：310P MIX 不具备 AIV/AIC 子块，收到 mode1/mode2/mode4 同步记录。
+// 测试预期：不套用 C220 子块配对公式，不发生越界访问，也不生成错误的子块等待关系。
+TEST(CrossCoreSyncInfoContainer, mix_on_310p_ignores_subblock_sync_modes)
+{
+    CrossCoreSyncInfoContainer syncContainer;
+    syncContainer.Init(8, KernelType::MIX, DeviceType::ASCEND_310P);
+    VectorTime vt;
+
+    ASSERT_NO_THROW({
+        syncContainer.SetBlockSyncInfo(0, FftsSyncMode::MODE1, 2, vt);
+        syncContainer.SetBlockSyncInfo(0, FftsSyncMode::MODE2, 2, vt);
+        syncContainer.SetBlockSyncInfo(0, FftsSyncMode::MODE4, 2, vt);
+    });
+
+    vt = Uniform(0);
+    EXPECT_FALSE(syncContainer.GetBlockSyncInfo(0, 2, vt));
+    EXPECT_FALSE(syncContainer.GetIntraBlockSyncInfo(0, 2, vt));
+}
+
 TEST(CrossCoreSyncInfoContainer, set_ffts_mode1_and_wait_flag_dev_expect_success)
 {
     CrossCoreSyncInfoContainer syncContainer;
