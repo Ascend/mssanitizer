@@ -18,7 +18,7 @@
 
 <span style="font-size:14px;">
 
-🔹 **[2026.12.19]**：MindStudio Sanitizer 26.3.0 版本发布，新增 HCCL/PeerAccess 共享内存检测、栈空间野指针与 SIMT 在线栈越界检测、自定义错误退出码配置及四类检测性能优化，详情请参见《[版本说明](https://gitcode.com/Ascend/mssanitizer/releases/tag/tag_MindStudio_26.3.0.B090_001)》。  
+🔹 **[2026.12.19]**：MindStudio Sanitizer 26.3.0 版本发布，新增 HCCL/PeerAccess 共享内存检测、栈空间野指针与 SIMT 在线栈越界检测、自定义错误退出码配置及四类检测性能优化，详情请参见《[版本说明](https://gitcode.com/Ascend/mssanitizer/releases/tag_MindStudio_26.3.0.B090_001)》。  
 🔹 **[2025.12.31]**：MindStudio Sanitizer 项目全面开源
 
 </span>
