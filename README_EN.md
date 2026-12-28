@@ -18,7 +18,7 @@ English | [简体中文](./README.md)
 
 <span style="font-size:14px;">
 
-🔹 **[Dec 19, 2026]**: MindStudio Sanitizer 26.3.0 is released with HCCL/PeerAccess shared memory detection, stack wild pointer and SIMT online stack out-of-bounds detection, configurable error exit codes, and performance optimizations for all four detection types. For details, see [Release Notes](https://gitcode.com/Ascend/mssanitizer/releases/tag/tag_MindStudio_26.3.0.B090_001).  
+🔹 **[Dec 19, 2026]**: MindStudio Sanitizer 26.3.0 is released with HCCL/PeerAccess shared memory detection, stack wild pointer and SIMT online stack out-of-bounds detection, configurable error exit codes, and performance optimizations for all four detection types. For details, see [Release Notes](https://gitcode.com/Ascend/mssanitizer/releases/tag_MindStudio_26.3.0.B090_001).  
 🔹 **[Dec 31, 2025]**: MindStudio Sanitizer is fully open-sourced.
 
 </span>
