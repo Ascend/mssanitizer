@@ -83,8 +83,7 @@ mssanitizer --kernel-name=Range --launch-skip=2 --launch-count=3 bash run_train.
 
 ### 4.1 Kernel直调场景
 
-如果
-通过`<<<>>>`直接调用 Kernel 函数进行测试时，类似如下运行检测工具：
+如果通过`<<<>>>`直接调用 Kernel 函数进行测试时，类似如下运行检测工具：
 
 ```shell
 mssanitizer --tool=memcheck ./add_npu
@@ -212,7 +211,7 @@ mssanitizer --tool=memcheck ./add_npu
 > [!NOTE]
 >
 > - 当用户程序运行完成后，界面将会打印异常报告。
-> - 当用户使用PyTorch等框架接入算子时，框架内部可能会通过内存池管理GM内存，而内存池通常会一次性分配大量GM内存，并在运行过程中复用。此时，若用户对算子进行检测并记录GM上所有内存分配和释放的信息，会因为内存池的内存管理方式导致检测信息不准确。因此检测工具提供了手动上报GM内存分配信息的接口，方便用户在算子调用时手动上报该算子应当使用的GM内存范围，详细接口介绍请参见《[MindStudio Sanitizer对外接口使用说明](../api_reference/mssanitizer_api_reference.md)》中的sanitizerReportMalloc和sanitizerReportFree接口。
+> - 当用户使用PyTorch等框架接入算子时，框架内部可能会通过内存池管理GM内存，而内存池通常会一次性分配大量GM内存，并在运行过程中复用。此时，若用户对算子进行检测并记录GM上所有内存分配和释放的信息，会因为内存池的内存管理方式导致检测信息不准确。因此检测工具提供了手动上报GM内存分配信息的接口，方便用户在算子调用时手动上报该算子应当使用的GM内存范围，详细接口介绍请参见《[MindStudio Sanitizer对外接口使用说明](../api_reference/mssanitizer_api_reference.md)》中的SanitizerReportMalloc和SanitizerReportFree接口。
 > - msSanitizer工具也支持对Atlas A2系列产品的AllReduce、AllGather、ReduceScatter、AlltoAll接口及Atlas A3系列产品的AllGather、ReduceScatter、AlltoAllV接口进行非法读写的检测，具体介绍请参见《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Kernel/HCCL_usage.md)》中的“高阶API > HCCL > HCCL Kernel侧接口”章节。
 > - msSanitizer工具也支持对通算融合类算子的非法读写检测。
 > - 当前Ascend 950PR&950DT系列产品支持内存检测中GM/UB/L1/L0A/L0B/L0C，其他暂不支持。

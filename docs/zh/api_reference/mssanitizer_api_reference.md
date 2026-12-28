@@ -22,8 +22,8 @@ msSanitizer工具包含sanitizer接口和msTX扩展接口两种类型。sanitize
 |[sanitizerRtMemcpyAsync](#sanitizerrtmemcpyasync)|调用aclrtMemcpyAsync接口完成内存复制，并向检测工具上报内存复制信息。此接口为异步接口。实际的内存复制行为和参数含义与aclrtMemcpyAsync一致。|
 |[sanitizerRtMemcpy2d](#sanitizerrtmemcpy2d)|调用aclrtMemcpy2d接口完成矩阵数据内存复制，并向检测工具上报内存复制信息。实际的矩阵数据内存复制行为和参数含义与aclrtMemcpy2d一致。|
 |[sanitizerRtMemcpy2dAsync](#sanitizerrtmemcpy2dasync)|调用aclrtMemcpy2dAsync接口完成矩阵数据内存复制，并向检测工具上报内存复制信息。此接口为异步接口。实际的矩阵数据内存复制行为和参数含义与aclrtMemcpy2dAsync一致。|
-|[sanitizerReportMalloc](#sanitizerreportmalloc)|手动上报GM内存分配信息。|
-|[sanitizerReportFree](#sanitizerreportfree)|手动上报GM内存释放信息。|
+|[SanitizerReportMalloc](#sanitizerreportmalloc)|手动上报GM内存分配信息。|
+|[SanitizerReportFree](#sanitizerreportfree)|手动上报GM内存释放信息。|
 |[msTX扩展功能](#mstx扩展功能)|msTX接口是MindStudio提供的一套扩展接口，它允许用户在应用程序中插入特定的标记，以便在工具进行内存检测时能够更精确地定位特定算子的内存问题。|
 |mstxDomainCreateA|创建域。|
 |mstxMemHeapRegister|内存池注册接口。|
@@ -411,7 +411,7 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 
 <br>
 
-### sanitizerReportMalloc
+### SanitizerReportMalloc
 
 ---
 
@@ -422,7 +422,7 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 **函数原型**
 
 ```c
-void sanitizerReportMalloc(void *ptr, uint64_t size);
+void SanitizerReportMalloc(void *ptr, uint64_t size);
 ```
 
 > [!NOTE]
@@ -448,7 +448,7 @@ void sanitizerReportMalloc(void *ptr, uint64_t size);
 
 <br>
 
-### sanitizerReportFree
+### SanitizerReportFree
 
 ---
 
@@ -459,7 +459,7 @@ void sanitizerReportMalloc(void *ptr, uint64_t size);
 **函数原型**
 
 ```c
-void sanitizerReportFree(void *ptr);
+void SanitizerReportFree(void *ptr);
 ```
 
 > [!NOTE]

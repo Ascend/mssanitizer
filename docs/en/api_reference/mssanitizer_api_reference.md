@@ -22,8 +22,8 @@ The msSanitizer tool contains two types of APIs: sanitizer APIs and msTX APIs. T
 |[sanitizerRtMemcpyAsync](#sanitizerrtmemcpyasync)|Calls `aclrtMemcpyAsync` to copy the memory and reports the memory copy information to the check tool. This API is asynchronous. The actual memory copy behavior and parameter meanings are the same as those of `aclrtMemcpyAsync`.|
 |[sanitizerRtMemcpy2d](#sanitizerrtmemcpy2d)|Calls `aclrtMemcpy2d` to copy the matrix data memory and reports the memory copy information to the check tool. The actual memory copy behavior and parameter meanings are the same as those of `aclrtMemcpy2d`.|
 |[sanitizerRtMemcpy2dAsync](#sanitizerrtmemcpy2dasync)|Calls `aclrtMemcpy2dAsync` to copy the matrix data memory and reports the memory copy information to the check tool. This API is asynchronous. The actual memory copy behavior and parameter meanings are the same as those of `aclrtMemcpy2dAsync`.|
-|[sanitizerReportMalloc](#sanitizerreportmalloc)|Manually reports the GM allocation information.|
-|[sanitizerReportFree](#sanitizerreportfree)|Manually reports the GM release information.|
+|[SanitizerReportMalloc](#sanitizerreportmalloc)|Manually reports the GM allocation information.|
+|[SanitizerReportFree](#sanitizerreportfree)|Manually reports the GM release information.|
 |[msTX Functions](#mstx-functions)|The msTX APIs are a set of extension APIs provided by MindStudio to allow you to insert specific tags in your application so that the memory issues of operators can be more accurately identified.|
 |mstxDomainCreateA|Creates a domain.|
 |mstxMemHeapRegister|Registers a memory pool.|
@@ -420,7 +420,7 @@ For details, see step 4 in "Checking the Memory of the CANN Software Stack" > "T
 <br>
 <br>
 
-### `sanitizerReportMalloc`
+### `SanitizerReportMalloc`
 
 ---
 
@@ -431,7 +431,7 @@ Manually reports the GM allocation information.
 **Prototype**
 
 ```c
-void sanitizerReportMalloc(void *ptr, uint64_t size);
+void SanitizerReportMalloc(void *ptr, uint64_t size);
 ```
 
 > [!NOTE]
@@ -457,7 +457,7 @@ None
 
 <br>
 
-### `sanitizerReportFree`
+### `SanitizerReportFree`
 
 ---
 
@@ -468,7 +468,7 @@ Manually reports the GM release information.
 **Prototype**
 
 ```c
-void sanitizerReportFree(void *ptr);
+void SanitizerReportFree(void *ptr);
 ```
 
 > [!NOTE]
