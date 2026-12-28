@@ -93,5 +93,5 @@ export TRITON_ENABLE_SANITIZER=1
 完成上述编译选项配置后：
 
 1. 重新编译算子，确认编译过程无报错。
-2. 使用msSanitizer工具拉起算子进行检测，具体用法请参见《[MindStudio Sanitizer 使用指南](./mssanitizer_user_guide.md)》。
+2. 使用msSanitizer工具启动算子进行检测，具体用法请参见《[MindStudio Sanitizer 使用指南](./mssanitizer_user_guide.md)》。
 3. 若检测报告中的文件名和行号显示异常，请参见《[MindStudio Sanitizer 常见问题](../support/mssanitizer_faq.md)》。

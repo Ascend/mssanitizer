@@ -1,12 +1,12 @@
 # MindStudio Sanitizer对外接口使用说明
 
-<br>
+本文档介绍MindStudio Sanitizer对外提供的sanitizer接口和msTX扩展接口，说明各接口的功能、函数原型、参数说明与返回值，适用于使用msSanitizer进行CANN软件栈内存检测和算子内存问题定位的开发者。
 
 ## 接口列表
 
 **接口简介**
 
-msSanitizer工具包含sanitizer接口和mstx扩展接口两种类型。sanitizer接口用于CANN软件栈的检测，与ACL系列接口一一对应。此类接口会在ACL对应接口的功能基础上，额外向工具上报接口调用位置的代码文件和行号信息，使用时需导入sanitizer API头文件和链接动态库，具体请参见《[MindStudio Sanitizer典型案例](../best_practices/mssanitizer_basic_cases.md)》中的“检测CANN软件栈的内存>导入API头文件和链接动态库”。mstx扩展接口用于用户自定义上报内存池信息，以实现更准确的检测，具体请参见[mstx扩展功能](#mstx扩展功能)。
+msSanitizer工具包含sanitizer接口和msTX扩展接口两种类型。sanitizer接口用于CANN软件栈的检测，与ACL系列接口一一对应。此类接口会在ACL对应接口的功能基础上，额外向工具上报接口调用位置的代码文件和行号信息，使用时需导入sanitizer API头文件和链接动态库，具体请参见《[MindStudio Sanitizer典型案例](../best_practices/mssanitizer_basic_cases.md)》中的“检测CANN软件栈的内存>导入API头文件和链接动态库”。msTX扩展接口用于用户自定义上报内存池信息，以实现更准确的检测，具体请参见[msTX扩展功能](#mstx扩展功能)。
 
 **表 1** msSanitizer工具接口列表
 
@@ -22,9 +22,9 @@ msSanitizer工具包含sanitizer接口和mstx扩展接口两种类型。sanitize
 |[sanitizerRtMemcpyAsync](#sanitizerrtmemcpyasync)|调用aclrtMemcpyAsync接口完成内存复制，并向检测工具上报内存复制信息。此接口为异步接口。实际的内存复制行为和参数含义与aclrtMemcpyAsync一致。|
 |[sanitizerRtMemcpy2d](#sanitizerrtmemcpy2d)|调用aclrtMemcpy2d接口完成矩阵数据内存复制，并向检测工具上报内存复制信息。实际的矩阵数据内存复制行为和参数含义与aclrtMemcpy2d一致。|
 |[sanitizerRtMemcpy2dAsync](#sanitizerrtmemcpy2dasync)|调用aclrtMemcpy2dAsync接口完成矩阵数据内存复制，并向检测工具上报内存复制信息。此接口为异步接口。实际的矩阵数据内存复制行为和参数含义与aclrtMemcpy2dAsync一致。|
-|[sanitizerReportMalloc](#sanitizerreportmalloc)|手动上报GM内存分配信息。|
-|[sanitizerReportFree](#sanitizerreportfree)|手动上报GM内存释放信息。|
-|[mstx扩展功能](#mstx扩展功能)|mstx接口是MindStudio提供的一套扩展接口，它允许用户在应用程序中插入特定的标记，以便在工具进行内存检测时能够更精确地定位特定算子的内存问题。|
+|[SanitizerReportMalloc](#sanitizerreportmalloc)|手动上报GM内存分配信息。|
+|[SanitizerReportFree](#sanitizerreportfree)|手动上报GM内存释放信息。|
+|[msTX扩展功能](#mstx扩展功能)|msTX接口是MindStudio提供的一套扩展接口，它允许用户在应用程序中插入特定的标记，以便在工具进行内存检测时能够更精确地定位特定算子的内存问题。|
 |mstxDomainCreateA|创建域。|
 |mstxMemHeapRegister|内存池注册接口。|
 |mstxMemHeapUnregister|内存池注销接口。|
@@ -419,7 +419,7 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 
 <br>
 
-### sanitizerReportMalloc
+### SanitizerReportMalloc
 
 ---
 
@@ -430,7 +430,7 @@ aclError sanitizerRtMemcpy2dAsync(void *dst, size_t dpitch, const void *src, siz
 **函数原型**
 
 ```c
-void sanitizerReportMalloc(void *ptr, uint64_t size);
+void SanitizerReportMalloc(void *ptr, uint64_t size);
 ```
 
 > [!NOTE]
@@ -456,7 +456,7 @@ void sanitizerReportMalloc(void *ptr, uint64_t size);
 
 <br>
 
-### sanitizerReportFree
+### SanitizerReportFree
 
 ---
 
@@ -467,7 +467,7 @@ void sanitizerReportMalloc(void *ptr, uint64_t size);
 **函数原型**
 
 ```c
-void sanitizerReportFree(void *ptr);
+void SanitizerReportFree(void *ptr);
 ```
 
 > [!NOTE]
@@ -490,21 +490,21 @@ void sanitizerReportFree(void *ptr);
 
 无
 
-## mstx扩展功能
+## msTX扩展功能
 
-### mstx接口简介
+### msTX接口简介
 
-mstx接口是MindStudio提供的一套扩展接口，它允许用户在应用程序中插入特定的标记，以便在工具进行内存检测时能够更精确地定位特定算子的内存问题。例如，针对二级指针类算子，在不使能mstx接口的情况下，得到的地址空间可能不准确。通过《[MindStudio Tools Extension Library接口文档](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/zh/api_reference/README.md)》的mstxMemRegionsRegister和mstxMemRegionsUnregister接口，可以将准确的地址空间传递给异常检测工具，实现更精准的内存检测。
+msTX接口是MindStudio提供的一套扩展接口，它允许用户在应用程序中插入特定的标记，以便在工具进行内存检测时能够更精确地定位特定算子的内存问题。例如，针对二级指针类算子，在不使能msTX接口的情况下，得到的地址空间可能不准确。通过《[MindStudio Tools Extension Library接口文档](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/zh/api_reference/README.md)》的mstxMemRegionsRegister和mstxMemRegionsUnregister接口，可以将准确的地址空间传递给异常检测工具，实现更精准的内存检测。
 
 > [!NOTE]
 >
->《[MindStudio Sanitizer工具用户指南](../user_guide/mssanitizer_user_guide.md)》中的“异常检测功能介绍>功能说明>调用场景>Kernel直调算子开发”中的内核调用符场景暂不支持使用mstx接口。
+>《[MindStudio Sanitizer工具用户指南](../user_guide/mssanitizer_user_guide.md)》中的“异常检测功能介绍>功能说明>调用场景>Kernel直调算子开发”中的内核调用符场景暂不支持使用msTX接口。
 
-### mstx接口列表
+### msTX接口列表
 
-msSanitizer工具调用的mstx接口列表如[表13](#table111)所示，具体使用情况请参考《[MindStudio Tools Extension Library接口文档](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/zh/api_reference/README.md)》。
+msSanitizer工具调用的msTX接口列表如[表13](#table111)所示，具体使用情况请参考《[MindStudio Tools Extension Library接口文档](https://gitcode.com/Ascend/mstx/blob/26.3.0/docs/zh/api_reference/README.md)》。
 
-**表 13** msSanitizer工具调用的mstx接口列表<a name="table111"></a>
+**表 13** msSanitizer工具调用的msTX接口列表<a name="table111"></a>
 
 |接口名称|功能简介|
 |--|--|
@@ -515,10 +515,10 @@ msSanitizer工具调用的mstx接口列表如[表13](#table111)所示，具体�
 |mstxMemHeapUnregister|注销内存池时，与之关联的Regions将一并被注销。|
 |mstxMemPermissionsAssign|通过该接口上报内存读写属性，使用msSanitizer拉起算子程序时，如果算子内进行了与内存属性不符的读写操作，可以检测出非法访问的错误。|
 
-### mstx接口的使用
+### msTX接口的使用
 
-- msSanitizer工具默认使能mstx接口，允许用户使用mstx接口自定义算子使用的内存空间地址和大小，可识别并快速界定算子的内存问题。
-- mstx当前提供了两种API的使用方式：库文件和头文件，以[custom_op_04示例代码](https://gitcode.com/cann/cann-learning-hub/tree/8.5.0/tutorials/ascendc_operator_development/03_intermediate_vector_operator_development/src/custom_op_04)为例：
+- msSanitizer工具默认使能msTX接口，允许用户使用msTX接口自定义算子使用的内存空间地址和大小，可识别并快速界定算子的内存问题。
+- msTX当前提供了两种API的使用方式：库文件和头文件，以[custom_op_04示例代码](https://gitcode.com/cann/cann-learning-hub/tree/8.5.0/tutorials/ascendc_operator_development/03_intermediate_vector_operator_development/src/custom_op_04)为例：
 
     >[!NOTE]
     >

@@ -195,5 +195,5 @@ make -j$(nproc)
 2. 执行卸载：
 
    ```bash
-   python ms_install.py uninstall {tools_name}
+   python3 ms_install.py uninstall {tools_name}
    ```

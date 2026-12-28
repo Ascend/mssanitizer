@@ -1,6 +1,6 @@
 # MindStudio Sanitizer使用指南
 
-<br>
+本文档介绍MindStudio Sanitizer异常检测工具的使用方法，涵盖内存检测、竞争检测、未初始化检测和同步检测四个子功能、适用场景及命令参数参考，适用于开发算子时需要对算子异常进行检测的用户。
 
 ## 1. 功能概述
 
@@ -45,7 +45,7 @@ MindStudio Sanitizer（异常检测工具，msSanitizer）是一种基于AI处�
 | `--log-file` | 将报告输出到文件 | `--log-file=result.log` |
 | `--kernel-name` | 只检测指定名称的算子（支持模糊匹配） | `--kernel-name="add"` |
 | `--block-id` | 只检测指定 block（单 block 调试模式） | `--block-id=0` |
-| `--full-backtrace=yes` | 显示 AscendC API 内的完整调用栈 | `--full-backtrace=yes` |
+| `--full-backtrace=yes` | 显示 Ascend C API 内的完整调用栈 | `--full-backtrace=yes` |
 
 > [!NOTE]
 >
@@ -198,7 +198,7 @@ mssanitizer --tool=memcheck ./add_npu
 > [!NOTE]
 >
 > - 当用户程序运行完成后，界面将会打印异常报告。
-> - 当用户使用PyTorch等框架接入算子时，框架内部可能会通过内存池管理GM内存，而内存池通常会一次性分配大量GM内存，并在运行过程中复用。此时，若用户对算子进行检测并记录GM上所有内存分配和释放的信息，会因为内存池的内存管理方式导致检测信息不准确。因此检测工具提供了手动上报GM内存分配信息的接口，方便用户在算子调用时手动上报该算子应当使用的GM内存范围，详细接口介绍请参见《[MindStudio Sanitizer对外接口使用说明](../api_reference/mssanitizer_api_reference.md)》中的sanitizerReportMalloc和sanitizerReportFree接口。
+> - 当用户使用PyTorch等框架接入算子时，框架内部可能会通过内存池管理GM内存，而内存池通常会一次性分配大量GM内存，并在运行过程中复用。此时，若用户对算子进行检测并记录GM上所有内存分配和释放的信息，会因为内存池的内存管理方式导致检测信息不准确。因此检测工具提供了手动上报GM内存分配信息的接口，方便用户在算子调用时手动上报该算子应当使用的GM内存范围，详细接口介绍请参见《[MindStudio Sanitizer对外接口使用说明](../api_reference/mssanitizer_api_reference.md)》中的SanitizerReportMalloc和SanitizerReportFree接口。
 > - msSanitizer工具也支持对Atlas A2系列产品的AllReduce、AllGather、ReduceScatter、AlltoAll接口及Atlas A3系列产品的AllGather、ReduceScatter、AlltoAllV接口进行非法读写的检测，具体介绍请参见《[Ascend C算子开发接口](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Kernel/HCCL_usage.md)》中的“高阶API > Hccl > Hccl Kernel侧接口”章节。
 > - msSanitizer工具也支持对通算融合类算子的非法读写检测。
 > - 当前Ascend 950PR&950DT系列产品支持内存检测中GM/UB/L1/L0A/L0B/L0C，其他暂不支持。
@@ -664,7 +664,7 @@ mssanitizer [<options>] [--] <user_program> [<user_options>]
 | --block-id | 是否启用单block检测功能。 | 可设定范围为0~200之间的整数。<br>不支持与未初始化检测同时开启。<br>启用前：<br>内存检测、未初始化检测和同步检测：默认检测所有block。<br>竞争检测：核间默认检测所有block，核内默认检测block 0的流水内及流水间的竞争。<br>启用后：<br>内存检测和同步检测：检测指定block。<br>竞争检测：核间不进行检测，检测指定block的流水内及流水间的竞争。 | 否 |
 | --cache-size | 表示单block的GM内存大小。 | 单block可设定范围为1~8192之间的整数，单位为MB。<br>单block默认值为100MB，表示单block可申请100MB的内存大小。<br>说明：<br>启用单block检测时，--cache-size的最大值为8192MB。不启用单block检测时，--cache-size可设置的最大值为(24*1024 / block数量)。<br>当--cache-size值不满足需求时，异常检测工具将会打印信息提示用户重新设置--cache-size值，具体请参见《MindStudio Sanitizer常见问题》中的msSanitizer工具提示--cache-size异常。 | 否 |
 | --kernel-name | 指定要检测的算子名称。 | 支持使用算子名中的部分字符串来进行模糊匹配。如果不指定，则系统默认会对整个程序执行期间所调度的所有算子进行检测。<br>例如，需要同时检测名为"abcd"和"bcd"的算子时，可以通过配置--kernel-name="bc"来实现这一需求，系统会自动识别并检测所有包含"bc"字符串的算子。 | 否 |
-| --full-backtrace | 显示 AscendC API 内的调用栈回溯。 | yes：显示完整的调用栈回溯。<br>no（默认）：不显示 AscendC API 内的调用栈。 | 否 |
+| --full-backtrace | 显示 Ascend C API 内的调用栈回溯。 | yes：显示完整的调用栈回溯。<br>no（默认）：不显示 Ascend C API 内的调用栈。 | 否 |
 | --demangle | 设置输出中函数名显示的 demangle 模式。 | full（默认）：显示完整的 demangle 后的函数名。<br>simple：仅显示函数名，不包含返回值、参数列表。<br>no：显示未 demangle 的函数名。 | 否 |
 | --padding | 指定GM内存安全区长度。 | 可设定范围为 32~1024 之间的整数，单位为字节。<br>默认值为32。| 否 |
 | --error-exitcode | 指定当算子程序返回成功且工具检出error类异常时，msSanitizer的退出码。 | 可设定为整数，按低8位截断（进程退出码仅低8位有效）。<br>默认值为0，表示不改变工具的退出码。<br>说明：<br>仅error类异常（报告中以ERROR开头）生效，warning类异常不生效。<br>算子程序自身返回非0时，工具退出码与算子程序相同，该选项不生效。 | 否 |
@@ -784,7 +784,5 @@ error  info   warn
 6. 使用 msSanitizer 提供的 API 头文件重新编译的程序，仅适用于基于 AscendCL 接口的内存泄漏检测，不支持 Device 接口检测。
 7. msSanitizer工具当前只支持对 blockDim 小于 100 的算子进行检测。
 8. 工具尚无法感知Ascend 950PR&950DT系列产品在SIMD VF函数内的向量计算指令对UB的读写行为，因此Ascend 950PR&950DT系列产品未初始化检测暂不支持UB空间。
-9. 工具暂不支持通过aclnn配置CCU方式下发的算子进行异常检测。
-10. 工具暂不支持识别由HCCL提供的共享内存。
-11. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
-12. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。
+9. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
+10. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。

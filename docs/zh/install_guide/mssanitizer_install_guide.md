@@ -1,6 +1,6 @@
 # msSanitizer安装指南
 
-<br>
+本文档介绍msSanitizer安装方式，涵盖在线安装、离线安装、源码安装三种方式以及安装后的验证、卸载与升级操作，适用于需要在昇腾NPU环境中安装或升级msSanitizer的用户。
 
 ## 1. 安装说明
 
@@ -71,6 +71,7 @@ python3 build.py test
 执行以下命令确保 run 包具备可执行权限：
 
 ```bash
+cd ~/mssanitizer/artifacts
 chmod +x mindstudio-sanitizer_*.run
 ```
 
@@ -120,10 +121,10 @@ mssanitizer --help
 2. 执行卸载。
 
    ```bash
-   python ms_install.py uninstall {tools_name}
+   python3 ms_install.py uninstall {tools_name}
    ```
 
-   其中{tools_name}配置为需卸载的工具名称，可通过`python ms_install.py help`命令查询，在打印信息中的Available Tools字段下显示工具名称。
+   其中`{tools_name}`配置为需卸载的工具名称，可通过`python3 ms_install.py help`命令查询，在打印信息中的Available Tools字段下显示工具名称。
 
    卸载成功打印如下信息：
 
