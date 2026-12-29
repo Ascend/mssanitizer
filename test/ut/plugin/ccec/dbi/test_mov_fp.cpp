@@ -22,11 +22,9 @@
 #define BUILD_DYNAMIC_PROBE
 #include "plugin/ccec/dbi/probes/mov_fp.cpp"
 
-MovFpRecord CreateMovFpRecord(uint64_t dst, uint64_t src, uint16_t nSize, uint16_t mSize,
-                              uint32_t dstStride, uint16_t srcStride, bool enUnitFlag,
-                              uint16_t quantPreBits, bool channelSplit, bool enNZ2ND,
-                              bool enNZ2DN, bool isC310)
-{
+MovFpRecord CreateMovFpRecord(uint64_t dst, uint64_t src, uint16_t nSize, uint16_t mSize, uint32_t dstStride,
+    uint16_t srcStride, uint8_t unitFlag, uint16_t quantPreBits, bool channelSplit, bool enNZ2ND, bool enNZ2DN,
+    bool isC310) {
     MovFpRecord record{};
     record.dst = dst;
     record.src = src;
@@ -34,7 +32,7 @@ MovFpRecord CreateMovFpRecord(uint64_t dst, uint64_t src, uint16_t nSize, uint16
     record.mSize = mSize;
     record.dstStride = dstStride;
     record.srcStride = srcStride;
-    record.enUnitFlag = enUnitFlag;
+    record.unitFlag = unitFlag;
     record.quantPreBits = quantPreBits;
     record.channelSplit = channelSplit;
     record.enNZ2ND = enNZ2ND;
@@ -46,8 +44,8 @@ MovFpRecord CreateMovFpRecord(uint64_t dst, uint64_t src, uint16_t nSize, uint16
 TEST(MovFpInstructions, copy_matrix_cc_to_gm_f32_expect_correct_record)
 {
     std::vector<uint8_t> memInfo = CreateMemInfo();
-    MovFpRecord record = CreateMovFpRecord(0x1000, 0x2000, 256, 512, 1024, 32,
-                                           true, 32, true, false, false, false);
+    MovFpRecord record =
+        CreateMovFpRecord(0x1000, 0x2000, 256, 512, 1024, 32, UNIT_FLAG_WAIT, 32, true, false, false, false);
 
     __gm__ void *dst = (__gm__ void *)0x1000;
     __cc__ float *src = (__cc__ float *)0x2000;
@@ -106,8 +104,8 @@ TEST(MovFpInstructions, copy_matrix_cc_to_gm_s32_expect_correct_record)
 TEST(MovFpInstructions, copy_matrix_cc_to_gm_f32_with_nz2nd_expect_correct_record)
 {
     std::vector<uint8_t> memInfo = CreateMemInfo();
-    MovFpRecord record = CreateMovFpRecord(0x1000, 0x2000, 64, 128, 256, 8,
-                                           true, 32, false, true, false, false);
+    MovFpRecord record =
+        CreateMovFpRecord(0x1000, 0x2000, 64, 128, 256, 8, UNIT_FLAG_WAIT_AND_FLIP, 32, false, true, false, false);
 
     __gm__ void *dst = (__gm__ void *)0x1000;
     __cc__ float *src = (__cc__ float *)0x2000;
@@ -119,7 +117,7 @@ TEST(MovFpInstructions, copy_matrix_cc_to_gm_f32_with_nz2nd_expect_correct_recor
     SetConfByUint<63, 32>(xm, 256); // dstStrideDstD
 
     SetConfByUint<15, 0>(xt, 8); // srcStride
-    SetConfByUint<33, 32>(xt, 2); // unitFlag
+    SetConfByUint<33, 32>(xt, UNIT_FLAG_WAIT_AND_FLIP); // unitFlag
     SetConfByUint<38, 34>(xt, 0); // quantPRE
     SetConfByUint<42, 42>(xt, 0); // channelSplit
     SetConfByUint<43, 43>(xt, 1); // enNZ2ND
@@ -136,8 +134,8 @@ TEST(MovFpInstructions, copy_matrix_cc_to_gm_f32_with_nz2nd_expect_correct_recor
 TEST(MovFpInstructions, copy_matrix_cc_to_gm_f32_a5_expect_correct_record)
 {
     std::vector<uint8_t> memInfo = CreateMemInfo();
-    MovFpRecord record = CreateMovFpRecord(0x1000, 0x2000, 256, 512, 1024, 32,
-                                           true, 32, true, false, false, true);
+    MovFpRecord record =
+        CreateMovFpRecord(0x1000, 0x2000, 256, 512, 1024, 32, UNIT_FLAG_WAIT, 32, true, false, false, true);
 
     __gm__ void *dst = (__gm__ void *)0x1000;
     __cc__ float *src = (__cc__ float *)0x2000;
@@ -200,8 +198,8 @@ TEST(MovFpInstructions, copy_matrix_cc_to_gm_s32_a5_expect_correct_record)
 TEST(MovFpInstructions, copy_matrix_cc_to_cbuf_f32_expect_correct_record)
 {
     std::vector<uint8_t> memInfo = CreateMemInfo();
-    MovFpRecord record = CreateMovFpRecord(0x1000, 0x2000, 64, 128, 256, 8,
-                                           true, 32, false, false, false, true);
+    MovFpRecord record =
+        CreateMovFpRecord(0x1000, 0x2000, 64, 128, 256, 8, UNIT_FLAG_WAIT, 32, false, false, false, true);
 
     __cbuf__ void *dst = (__cbuf__ void *)0x1000;
     __cc__ float *src = (__cc__ float *)0x2000;
@@ -264,8 +262,8 @@ TEST(MovFpInstructions, copy_matrix_cc_to_cbuf_s32_expect_correct_record)
 TEST(MovFpInstructions, copy_matrix_cc_to_ubuf_f32_expect_correct_record)
 {
     std::vector<uint8_t> memInfo = CreateMemInfo();
-    MovFpRecord record = CreateMovFpRecord(0x1000, 0x2000, 16, 32, 64, 2,
-                                           true, 32, false, false, false, true);
+    MovFpRecord record =
+        CreateMovFpRecord(0x1000, 0x2000, 16, 32, 64, 2, UNIT_FLAG_WAIT_AND_FLIP, 32, false, false, false, true);
 
     __ubuf__ void *dst = (__ubuf__ void *)0x1000;
     __cc__ float *src = (__cc__ float *)0x2000;
@@ -277,7 +275,7 @@ TEST(MovFpInstructions, copy_matrix_cc_to_ubuf_f32_expect_correct_record)
     SetConfByUint<63, 32>(xm, 64); // dstStride
 
     SetConfByUint<15, 0>(xt, 2); // srcStride
-    SetConfByUint<33, 32>(xt, 2); // unitFlag
+    SetConfByUint<33, 32>(xt, UNIT_FLAG_WAIT_AND_FLIP); // unitFlag
     SetConfByUint<29, 29>(xt, 0); // quantPRE bit29
     SetConfByUint<38, 34>(xt, 0); // quantPRE bits34-38
     SetConfByUint<42, 42>(xt, 0); // channelSplit

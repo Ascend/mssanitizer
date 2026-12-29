@@ -61,6 +61,7 @@ public:
     // 等待本 alg 的 stage-2（PipeLine 模拟 + RunAlgorithm）跑完（幂等，零开销于未提交时）；
     // GetResult()/GetRaceCount() 内部也会调用，确保读取结果前 stage-2 已完成
     void WaitFinished() const;
+    const SanEventQueue *GetStuckQueue() const { return eventContainer_.GetStuckQueue(); }
 
 protected:
     // 把 stage-2 提交到后台执行；body 捕获 this，执行完自动置 isFinished_

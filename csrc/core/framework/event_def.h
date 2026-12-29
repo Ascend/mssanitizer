@@ -146,6 +146,7 @@ struct MemOpInfo {
     // 矩阵乘的原始 m/n，未做 16 对齐
     uint16_t matrixM = 0U;
     uint16_t matrixN = 0U;
+    uint8_t l0cUnitFlag = 0U;
 };
 
 struct SyncOpInfo {

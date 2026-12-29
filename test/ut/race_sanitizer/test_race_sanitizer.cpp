@@ -177,6 +177,57 @@ auto g_createBinaryOpRecord = [](BinaryOpRecord& binaryOpRecord) {
     binaryOpRecord.instrName = InstrName::NONE;
 };
 
+TEST(RaceSanitizer, unit_flag_stall_warns_once_and_next_kernel_can_finish)
+{
+    DeviceInfoSummary device{};
+    device.device = DeviceType::ASCEND_910B4;
+    KernelSummary kernel{};
+    kernel.blockDim = 1;
+    kernel.kernelType = KernelType::AICUBE;
+    RaceSanitizer alg;
+    alg.SetDeviceInfo(device, Config{});
+    std::vector<std::string> warnings;
+    alg.RegisterNotifyFunc([&](LogLv level, SanitizerBase::MSG_GEN &&gen) {
+        if (level == LogLv::WARN) {
+            warnings.push_back(gen().message);
+        }
+    });
+
+    SanitizerRecord record{};
+    record.version = RecordVersion::KERNEL_RECORD;
+    record.payload.kernelRecord.recordType = RecordType::KERNEL_FINISH;
+    SanEvent read{};
+    read.type = EventType::MEM_EVENT;
+    read.loc.blockType = BlockType::AICUBE;
+    read.pipe = PipeType::PIPE_FIX;
+    read.serialNo = 42;
+    auto &op = read.eventInfo.memInfo;
+    op.memType = MemType::L0C;
+    op.opType = AccessType::READ;
+    op.blockSize = 64;
+    op.blockNum = op.blockStride = op.repeatTimes = 1;
+    op.l0cUnitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+    SanEvent finish{};
+    finish.type = EventType::SANITIZER_CONTROL_EVENT;
+    finish.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+
+    ASSERT_TRUE(alg.SetKernelInfo(kernel));
+    alg.Do(record, {read, finish});
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_NE(warnings.front().find("Racecheck results may be incomplete"), std::string::npos);
+    EXPECT_NE(warnings.front().find("PIPE_FIX, serialNo 42"), std::string::npos);
+    EXPECT_NE(warnings.front().find("Remaining events in this queue: 1"), std::string::npos);
+
+    ASSERT_TRUE(alg.SetKernelInfo(kernel));
+    SanEvent write = read;
+    write.pipe = PipeType::PIPE_M;
+    write.serialNo = 43;
+    write.eventInfo.memInfo.opType = AccessType::WRITE;
+    write.eventInfo.memInfo.blockSize = 1024;
+    alg.Do(record, {read, write, finish});
+    EXPECT_EQ(warnings.size(), 1U);
+}
+
 TEST(RaceSanitizer, race_sanitizer_can_detect_aiv_pipe_race_events_expect_success)
 {
     DeviceInfoSummary deviceInfoSummary {};

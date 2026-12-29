@@ -679,6 +679,84 @@ void InitSyncSanForStuckTest(SyncSanitizer &syncSan, std::string &msg, uint32_t 
     syncSan.RegisterNotifyFunc([&msg](LogLv const &, SanitizerBase::MSG_GEN &&gen) { msg += gen().message; });
 }
 
+TEST(PipeLine, partial_progress_retries_the_head_even_without_a_pop) {
+    EventContainer queues;
+    queues.Init(1);
+    SanEvent event{};
+    event.type = EventType::MEM_EVENT;
+    queues.Push(event, PipeType::PIPE_M, 0);
+    PipeLine pipeline(queues);
+    unsigned attempts = 0;
+    pipeline.RegisterEventFunc([&attempts](const SanEvent &) {
+        return ++attempts == 1 ? ReturnType::PROCESS_PARTIAL : ReturnType::PROCESS_OK;
+    });
+    pipeline.Run();
+    EXPECT_EQ(attempts, 2U);
+    EXPECT_TRUE(queues.IsEmpty());
+}
+
+TEST(SyncSanitizer, unit_flag_replay_blocks_following_instructions_until_all_blocks_complete) {
+    const auto m = PipeType::PIPE_M;
+    const auto fix = PipeType::PIPE_FIX;
+    const auto set = UNIT_FLAG_WAIT_AND_FLIP;
+    const auto keep = UNIT_FLAG_WAIT;
+    auto access = [](PipeType pipe, uint64_t serial, uint8_t mode, uint64_t addr, uint32_t blocks) {
+        SanEvent event{};
+        event.type = EventType::MEM_EVENT;
+        event.loc.blockType = BlockType::AICUBE;
+        event.pipe = pipe;
+        event.serialNo = serial;
+        auto &op = event.eventInfo.memInfo;
+        op.memType = MemType::L0C;
+        op.opType = pipe == PipeType::PIPE_M ? AccessType::MEMCPY_BLOCKS : AccessType::READ;
+        op.addr = addr;
+        op.blockSize = 512;
+        op.blockNum = blocks;
+        op.blockStride = op.repeatTimes = 1;
+        op.l0cUnitFlag = mode;
+        return event;
+    };
+    auto run = [](std::vector<SanEvent> events, uint64_t stuckSerial, const char *name) {
+        SyncSanitizer sync;
+        std::string message;
+        InitSyncSanForStuckTest(sync, message);
+        SanEvent finish{};
+        finish.type = EventType::SANITIZER_CONTROL_EVENT;
+        finish.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+        events.push_back(finish);
+        SanitizerRecord record{};
+        record.version = RecordVersion::KERNEL_RECORD;
+        sync.Do(record, events);
+        if (stuckSerial == 0) {
+            EXPECT_TRUE(sync.stuckEvents_.empty()) << message;
+        } else {
+            ASSERT_EQ(sync.stuckEvents_.size(), 1U) << message;
+            EXPECT_EQ(sync.stuckEvents_.front().serialNo, stuckSerial);
+            EXPECT_NE(message.find(name), std::string::npos);
+        }
+    };
+    SanEvent reset{};
+    reset.type = EventType::REGISTER_EVENT;
+    reset.loc.blockType = BlockType::AICUBE;
+    reset.serialNo = 2;
+    reset.eventInfo.regInfo.regType = RegisterType::FPC;
+    reset.eventInfo.regInfo.regPayLoad.regVal = FPC_UNIT_FLAG_RESET;
+    run({access(m, 1, set, 0, 1), reset, access(m, 3, keep, 0, 1)}, 0, "");
+    run({access(m, 1, set, 0, 1), reset, access(fix, 3, keep, 0, 1)}, 3, "UNIT_FLAG_FIX_WAIT_1");
+    run({access(fix, 1, set, 0, 1), access(m, 2, set, 0, 2)}, 0, "");
+    run({access(m, 1, set, 0, 2), access(fix, 2, keep, 0, 1), access(m, 3, keep, 0, 2)}, 3, "UNIT_FLAG_M_WAIT_0");
+    run({access(fix, 1, keep, 0, 1)}, 1, "UNIT_FLAG_FIX_WAIT_1");
+    // 只发布了半个分形，FIX 仍需等待另一半。
+    run({access(m, 1, set, 0, 1), access(fix, 2, set, 0, 1)}, 2, "UNIT_FLAG_FIX_WAIT_1");
+    // 分形 1 初始已发布。M 写分形 0 后等待分形 1，FIX 归还两个分形，M 重试时只写分形 1。
+    run({access(m, 1, set, 1024, 2), access(m, 2, set, 0, 4), access(fix, 3, set, 0, 3), access(m, 4, keep, 0, 2),
+            access(fix, 5, keep, 1024, 1)},
+        0, "");
+    // FIX 只归还分形 0。后续 M 不能越过序号 2，即使它自身已满足条件。
+    run({access(m, 1, set, 1024, 2), access(m, 2, set, 0, 4), access(fix, 3, set, 0, 1), access(m, 4, keep, 0, 2)}, 2,
+        "UNIT_FLAG_M_WAIT_0");
+}
+
 // 填充 MSTX 跨核 set/wait 上报记录（按 interfaceType 选择对应的 union 成员）
 auto g_fillMstxCrossCoreFlagRecord = [](SanitizerRecord &record, uint32_t coreId, InterfaceType type, int32_t eventId,
                                          int32_t peerCoreId, bool pipeBarrierAll = false) {
@@ -850,7 +928,8 @@ TEST(SyncSanitizer, record_incomplete_controls_stuck_pairing_and_redundancy_diag
         RecordPreProcess::GetInstance().Process(record, events);
         g_fillSyncRecord(record, 0U, RecordType::SET_FLAG, PipeType::PIPE_V, PipeType::PIPE_MTE1, EventID::EVENT_ID0);
         RecordPreProcess::GetInstance().Process(record, events);
-        g_fillSyncRecord(record, 0U, RecordType::WAIT_FLAG, PipeType::PIPE_MTE2, PipeType::PIPE_MTE3, EventID::EVENT_ID1);
+        g_fillSyncRecord(
+            record, 0U, RecordType::WAIT_FLAG, PipeType::PIPE_MTE2, PipeType::PIPE_MTE3, EventID::EVENT_ID1);
         RecordPreProcess::GetInstance().Process(record, events);
         PushKernelFinish(events, incomplete);
 
@@ -864,8 +943,7 @@ TEST(SyncSanitizer, record_incomplete_controls_stuck_pairing_and_redundancy_diag
 }
 
 // 记录截断时抑制 online sync_threads 上报，且切到下一个 kernel 时清理缓存
-TEST(SyncSanitizer, truncated_record_finish_suppresses_sync_threads_report_and_clears_on_next_kernel)
-{
+TEST(SyncSanitizer, truncated_record_finish_suppresses_sync_threads_report_and_clears_on_next_kernel) {
     SyncSanitizer syncSan{};
     std::string msg{};
     InitSyncSanForStuckTest(syncSan, msg, 2U);

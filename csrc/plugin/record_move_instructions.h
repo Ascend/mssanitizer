@@ -1400,7 +1400,7 @@ AICORE_FUNC_HEAD void RecordMovFpEventT(EXTRA_PARAMS_DEC, uint64_t dst, uint64_t
     record.mSize = mSize;
     record.dstStride = dstStrideDstD; // enNZ2ND=true: in unit of element; enNZ2ND=false: in unit of 32B
     record.srcStride = srcStride; // in unit of C0 SIZE
-    record.enUnitFlag = (unitFlag > 1);  // Mode2/Mode3表示使能unit-flag机制
+    record.unitFlag = unitFlag >= UNIT_FLAG_WAIT ? unitFlag : 0U;
 
     // 判断属于哪种模式
     ParseMovFpQuantBits(quantPRE, enNZ2ND, IS_ASCEND950_FIXPIPE_ARCH, record);
@@ -1490,7 +1490,7 @@ AICORE_FUNC_HEAD void RecordMovFpV2Event(EXTRA_PARAMS_DEC, uint64_t dst, uint64_
     record.dstStride = (xm >> 32) & 0xFFFFFFFF; // in unit of element
     record.srcStride = xt & 0xFFFF; // in unit of C0 SIZE
     uint8_t unitFlag = (xt >> 32) & 0x3;
-    record.enUnitFlag = (unitFlag > 1); // Mode2/Mode3表示使能unit-flag机制
+    record.unitFlag = unitFlag >= UNIT_FLAG_WAIT ? unitFlag : 0U;
     record.dualDstMode = (xt >> 16) & 0x3; // dual destination mode: 0=single, 1=split M, 2=split N
     record.subVecBlockId = (xt >> 18) & 0x1;
     // 判断属于哪种模式
@@ -1527,7 +1527,7 @@ AICORE_FUNC_HEAD void RecordMovFpV2Event(EXTRA_PARAMS_DEC, uint64_t dst, uint64_
         record.srcNzC0Stride = (sprChannelPara >> 48) & 0xFFFF; // in unit of C0 SIZE
         if (record.srcNzC0Stride != 1) {
             // When NZ2DN is enable and loop0 src stride is not 1, unit-flag cannot be enable.
-            record.enUnitFlag = false;
+            record.unitFlag = 0U;
         }
     }
     recorder.DumpRecord<recordType>(record);

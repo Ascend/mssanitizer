@@ -19,9 +19,9 @@
 
 namespace Sanitizer {
 CrossCoreRaceAlgImpl::CrossCoreRaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t blockDim)
-    : RaceAlgBase(kernelType, deviceType, blockDim)
-{
-    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
+    : RaceAlgBase(kernelType, deviceType, blockDim), unitFlag_(deviceType, false) {
+    uint32_t totalBlockNum =
+        NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
     vc_.resize(totalBlockNum * static_cast<uint8_t>(PipeType::SIZE));
     eventContainer_.Init(totalBlockNum);
     syncDB_.resize(totalBlockNum);
@@ -39,18 +39,21 @@ void CrossCoreRaceAlgImpl::Do(const SanEvent &event)
 {
     if (event.type != EventType::SANITIZER_CONTROL_EVENT ||
         event.eventInfo.sanitizerControlInfo.type != SanitizerControlType::KERNEL_FINISH) {
-        // 早过滤（唯一过滤点）：core-private 内存事件（非 GM，及非 Ascend95-UB）不参与跨核竞争，
-        // 直接不进 stage-1/stage-2，省去其发射(TIME_EVENT)与流水模拟开销
-        if (event.type == EventType::MEM_EVENT && !NeedCrossCoreMemCheck(event.eventInfo.memInfo.memType)) {
+        // L0C上的UnitFlag也带有同步关系，缺了这一环会导致GM跨核竞争检测误报，因此需要加上L0C的同步事件
+        if (event.type == EventType::MEM_EVENT && !NeedCrossCoreMemCheck(event.eventInfo.memInfo.memType) &&
+            !L0cUnitFlag::IsAccess(event)) {
             return;
         }
-        if (event.type == EventType::DYNAMIC_MEM_EVENT &&
+        if (event.type == EventType::DYNAMIC_MEM_EVENT && event.eventInfo.dynamicOpInfo.memType != MemType::L0C &&
             !NeedCrossCoreMemCheck(event.eventInfo.dynamicOpInfo.memType)) {
             return;
         }
         CacheMstxCrossSet(event);
         auto blockIndex = GetEventBlockIndex(event, kernelType_, deviceType_, RaceCheckType::CROSS_BLOCK_CHECK);
-        eventContainer_.Push(event, PipeType::PIPE_S, blockIndex);
+        // FPC 重置已为 M 和 FIX 各排入一个标记，跳过默认入队以免重复处理。
+        if (!unitFlag_.QueueReset(event, eventContainer_, blockIndex)) {
+            eventContainer_.Push(event, PipeType::PIPE_S, blockIndex);
+        }
         return;
     }
     // 阶段二 模拟PIPE流水执行，进行竞争分析（异步：提交后台，Do 立即返回）
@@ -93,35 +96,101 @@ ReturnType CrossCoreRaceAlgImpl::ProcessEvent(const SanEvent &event)
         eventContainer_.Push(event, event.pipe, blockIdx);
         return ReturnType::PROCESS_OK;
     }
-    switch (event.type) {
-        case EventType::SYNC_EVENT:
-            return ProcessSyncEvent(event);
-        case EventType::MEM_EVENT:
-            return ProcessMemEvent(event);
-        case EventType::TIME_EVENT:
-            return ProcessTimeEvent(event);
-        case EventType::CROSS_CORE_SYNC_EVENT:
-            return ProcessBlockSyncEvent(event, RaceCheckType::CROSS_BLOCK_CHECK);
-        case EventType::CROSS_CORE_SOFT_SYNC_EVENT:
-            return ProcessBlockSoftSyncEvent(event);
-        case EventType::MSTX_CROSS_SYNC_EVENT:
-            return ProcessMstxCrossSyncEvent(event);
-        case EventType::MSTX_SIGNAL_SET_EVENT:
-            return ProcessMstxSignalSetEvent(event);
-        case EventType::MSTX_SIGNAL_WAIT_EVENT:
-            return ProcessMstxSignalWaitEvent(event);
-        case EventType::MSTX_CROSS_CORE_BARRIER:
-            return ProcessMstxCrossCoreBarrier(event);
-        case EventType::MSTX_CROSS_NPU_BARRIER:
-            return ProcessMstxCrossNpuBarrier(event);
-        case EventType::BUF_SYNC_EVENT:
-            return ProcessGetRlsBufSyncEvent(event, RaceCheckType::CROSS_BLOCK_CHECK);
-        case EventType::DYNAMIC_MEM_EVENT:
-            return ProcessDynamicMemEvent(event);
-        default:
-            break;
+    // 带 UnitFlag 的静态 L0C 访存逐块交接，同时用当前流水的依赖传递向量时钟。
+    const bool isUnitFlagAccess = L0cUnitFlag::IsAccess(event);
+    const bool isUnitFlagResetOrDynamic = event.type == EventType::REGISTER_EVENT ||
+        (event.type == EventType::DYNAMIC_MEM_EVENT && event.eventInfo.dynamicOpInfo.memType == MemType::L0C);
+    ReturnType unitFlagResult = ReturnType::PROCESS_OK;
+    if (isUnitFlagAccess) {
+        unitFlagResult = unitFlag_.Replay(event, &dependencies_[curPipe]);
     }
-    return ReturnType::PROCESS_OK;
+    // 将寄存器事件和动态 L0C 访存交给 Replay。寄存器事件中只有 FPC 重置需要处理，等 M 和 FIX 都到达重置标记再清空块状态。
+    // 动态 L0C 访存未在 UnitFlag 回放中逐块处理，因此回放器清空当前核的块状态。
+    // 这两类事件无需传递向量时钟，Replay 第二个参数使用默认值 nullptr。
+    if (isUnitFlagResetOrDynamic) {
+        unitFlagResult = unitFlag_.Replay(event);
+    }
+    // PROCESS_PARTIAL 已经完成了部分块，必须先发布这些块携带的依赖，再等待同一事件继续回放。
+    if (unitFlagResult == ReturnType::PROCESS_STALLED) {
+        return unitFlagResult;
+    }
+    MergeCompleted(curPipe);
+    if (unitFlagResult != ReturnType::PROCESS_OK) {
+        return unitFlagResult;
+    }
+    // L0C 访存只用于建立 UnitFlag 同步证据。跨核竞争检查只比较 GM/UB，保持原有行为不把 L0C 当作跨核数据竞争。
+    if (isUnitFlagAccess || isUnitFlagResetOrDynamic) {
+        return ReturnType::PROCESS_OK;
+    }
+    // 当前流水即将用 FFTS_SYNC 通知其他核，或用 SET_FLAG 通知其他流水。
+    // 发送前把经 UnitFlag 交接确认已完成的工作合入本流水的向量时钟，对端收到通知后也能得知这些工作已完成。
+    if ((event.type == EventType::CROSS_CORE_SYNC_EVENT &&
+         event.eventInfo.fftsSyncInfo.opType == SyncType::FFTS_SYNC) ||
+        (event.type == EventType::SYNC_EVENT && event.eventInfo.syncInfo.opType == SyncType::SET_FLAG)) {
+        auto dep = dependencies_.find(curPipe);
+        if (dep != dependencies_.end()) {
+            VectorClock::UpdateVectorTime(dep->second.completed, vc_[curPipe]);
+        }
+    }
+    ReturnType result = ReturnType::PROCESS_OK;
+    switch (event.type) {
+        case EventType::SYNC_EVENT: result = ProcessSyncEvent(event); break;
+        case EventType::MEM_EVENT: result = ProcessMemEvent(event); break;
+        case EventType::TIME_EVENT: result = ProcessTimeEvent(event); break;
+        case EventType::CROSS_CORE_SYNC_EVENT: result = ProcessBlockSyncEvent(event, RaceCheckType::CROSS_BLOCK_CHECK); break;
+        case EventType::CROSS_CORE_SOFT_SYNC_EVENT: result = ProcessBlockSoftSyncEvent(event); break;
+        case EventType::MSTX_CROSS_SYNC_EVENT: result = ProcessMstxCrossSyncEvent(event); break;
+        case EventType::MSTX_SIGNAL_SET_EVENT: result = ProcessMstxSignalSetEvent(event); break;
+        case EventType::MSTX_SIGNAL_WAIT_EVENT: result = ProcessMstxSignalWaitEvent(event); break;
+        case EventType::MSTX_CROSS_CORE_BARRIER: result = ProcessMstxCrossCoreBarrier(event); break;
+        case EventType::MSTX_CROSS_NPU_BARRIER: result = ProcessMstxCrossNpuBarrier(event); break;
+        case EventType::BUF_SYNC_EVENT: result = ProcessGetRlsBufSyncEvent(event, RaceCheckType::CROSS_BLOCK_CHECK); break;
+        case EventType::DYNAMIC_MEM_EVENT: result = ProcessDynamicMemEvent(event); break;
+        default: break;
+    }
+    if (result == ReturnType::PROCESS_OK && IsWaitEvent(event)) {
+        CaptureWaited(curPipe);
+    }
+    return result;
+}
+
+void CrossCoreRaceAlgImpl::MergeCompleted(uint32_t pipe)
+{
+    auto it = dependencies_.find(pipe);
+    if (it != dependencies_.end()) {
+        VectorClock::UpdateVectorTime(it->second.completed, vc_[pipe]);
+    }
+}
+
+void CrossCoreRaceAlgImpl::CaptureWaited(uint32_t pipe)
+{
+    auto &waited = dependencies_[pipe].waited;
+    if (!waited || !waited.unique()) {
+        waited = std::make_shared<VectorTime>(vc_[pipe]);
+    } else {
+        *waited = vc_[pipe];
+    }
+}
+
+bool CrossCoreRaceAlgImpl::IsWaitEvent(const SanEvent &event)
+{
+    if (event.type == EventType::SYNC_EVENT) {
+        return event.eventInfo.syncInfo.opType == SyncType::WAIT_FLAG;
+    }
+    if (event.type == EventType::CROSS_CORE_SYNC_EVENT) {
+        return event.eventInfo.fftsSyncInfo.opType == SyncType::WAIT_FLAG_DEV ||
+            event.eventInfo.fftsSyncInfo.opType == SyncType::WAIT_INTRA_BLOCK;
+    }
+    if (event.type == EventType::MSTX_CROSS_SYNC_EVENT) {
+        return event.eventInfo.mstxCrossInfo.opType == SyncType::MSTX_WAIT_CROSS;
+    }
+    if (event.type == EventType::MSTX_SIGNAL_WAIT_EVENT) {
+        return true;
+    }
+    if (event.type == EventType::BUF_SYNC_EVENT) {
+        return event.eventInfo.bufSyncInfo.opType == SyncType::GET_BUF;
+    }
+    return false;
 }
 
 ReturnType CrossCoreRaceAlgImpl::ProcessBlockSoftSyncEvent(const SanEvent& event)
@@ -212,6 +281,17 @@ ReturnType CrossCoreRaceAlgImpl::ProcessSyncEvent(const SanEvent &event)
     if (event.eventInfo.syncInfo.opType == SyncType::WAIT_FLAG) {
         VectorTime vt;
         if (syncDB_[blockIdx].Get(e, vt)) {
+            if (event.pipe == PipeType::PIPE_M || event.pipe == PipeType::PIPE_FIX) {
+                // M 或 FIX 的 WAIT_FLAG 成功后，用 waited 记录这次等到的操作，供后续 UnitFlag 交接传递。
+                // 若 L0C 块仍引用旧记录，先复制再更新，保留该块发布时的依赖。
+                auto &waited = dependencies_[dstPipe].waited;
+                if (!waited) {
+                    waited = std::make_shared<VectorTime>();
+                } else if (!waited.unique()) {
+                    waited = std::make_shared<VectorTime>(*waited);
+                }
+                VectorClock::UpdateVectorTime(vt, *waited);
+            }
             VectorClock::UpdateVectorTime(vt, vc_[dstPipe]);
             VectorClock::UpdateLogicTime(vc_[dstPipe], dstPipe);
             return ReturnType::PROCESS_OK;

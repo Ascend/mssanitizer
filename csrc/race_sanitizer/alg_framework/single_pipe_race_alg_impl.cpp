@@ -19,10 +19,10 @@
 
 namespace Sanitizer {
 SinglePipeRaceAlgImpl::SinglePipeRaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t blockDim)
-    : RaceAlgBase(kernelType, deviceType, blockDim)
-{
+    : RaceAlgBase(kernelType, deviceType, blockDim), unitFlag_(deviceType) {
     eventContainer_.Init(1U);
     memChecker_.Init(kernelType, deviceType, RaceCheckType::SINGLE_PIPE_CHECK);
+    memChecker_.SetUnitFlag(&unitFlag_);
 }
 
 SinglePipeRaceAlgImpl::~SinglePipeRaceAlgImpl()
@@ -36,6 +36,10 @@ void SinglePipeRaceAlgImpl::Do(const SanEvent& event)
     // 阶段一 除了PIPE_S，其他流水都有可能出现竞争行为，将事件推入对应PIPE
     if (event.type != EventType::SANITIZER_CONTROL_EVENT ||
         event.eventInfo.sanitizerControlInfo.type != SanitizerControlType::KERNEL_FINISH) {
+        if (unitFlag_.QueueReset(event, eventContainer_, 0, true)) {
+            return;
+        }
+        unitFlag_.CollectMatmul(event);
         if (event.pipe > PipeType::PIPE_S && event.pipe < PipeType::SIZE) {
             eventContainer_.Push(event, event.pipe, 0);
             if (ShouldCollectMemEvent(event)) {
@@ -76,14 +80,17 @@ uint32_t SinglePipeRaceAlgImpl::GetRaceCount() const
 inline bool SinglePipeRaceAlgImpl::ShouldCollectMemEvent(const SanEvent &event) const
 {
     // Ascend 950/960 hardware handles hazards on PIPE_V.
-    return event.type == EventType::MEM_EVENT && event.pipe != PipeType::PIPE_S &&
-        event.pipe != PipeType::PIPE_S_CAL &&
+    return event.type == EventType::MEM_EVENT && event.pipe != PipeType::PIPE_S && event.pipe != PipeType::PIPE_S_CAL &&
         (event.pipe != PipeType::PIPE_V || (!IsAscend95(deviceType_) && !IsAscend96(deviceType_)));
 }
 
 // 在PipeLine的Process()中被调用，处理不同类型event并推入memChecker_事件集，用于最后集中检测
 ReturnType SinglePipeRaceAlgImpl::ProcessEvent(const SanEvent& event)
 {
+    const auto result = unitFlag_.Replay(event);
+    if (result != ReturnType::PROCESS_OK) {
+        return result;
+    }
     switch (event.type) {
         case EventType::SYNC_EVENT:
             return ProcessSyncEvent(event);

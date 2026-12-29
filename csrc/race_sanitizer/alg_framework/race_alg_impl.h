@@ -19,7 +19,9 @@
 #define RACE_SANITIZER_ALG_FRAMEWORK_RACE_ALG_IMPL_H
 
 #include <functional>
+#include <unordered_map>
 #include "race_alg_base.h"
+#include "core/framework/l0c_unit_flag.h"
 #include "core/framework/sync_event_data_base.h"
 
 namespace Sanitizer {
@@ -45,8 +47,13 @@ private:
     ReturnType ProcessSyncEvent(const SanEvent& event);
     ReturnType ProcessTimeEvent(const SanEvent& event);
     ReturnType ProcessDynamicMemEvent(const SanEvent& event);
+    void MergeCompleted(uint32_t pipe);
+    void CaptureWaited(uint32_t pipe);
+    static bool IsWaitEvent(const SanEvent &event);
 private:
     SyncEventDataBase syncDB_;
+    L0cUnitFlag unitFlag_;
+    std::unordered_map<uint32_t, L0cUnitFlag::PipeDependencies> dependencies_;
 };
 }
 

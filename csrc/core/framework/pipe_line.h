@@ -26,6 +26,7 @@ namespace Sanitizer {
 enum class ReturnType : int8_t {
     PROCESS_OK,
     PROCESS_STALLED,
+    PROCESS_PARTIAL, // 部分块已完成，保留队首并切换流水
 };
 
 // 定义PIPE流水执行状态机各状态

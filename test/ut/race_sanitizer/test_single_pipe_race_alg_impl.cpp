@@ -18,9 +18,11 @@
 #include <gtest/gtest.h>
 
 #include "alg_framework/race_alg_base.h"
+#include "alg_framework/race_alg_impl.h"
 #define private public
 #include "alg_framework/single_pipe_race_alg_impl.h"
 #undef private
+#include "core/framework/platform_config.h"
 #include "core/framework/record_parse.h"
 
 namespace {
@@ -529,8 +531,14 @@ uint64_t ClosedRingStartSerialNoOf(const std::vector<SanEvent> &events, uint64_t
     return 0U;
 }
 
-uint32_t RunSinglePipeAlg(const std::vector<SanEvent> &events) {
-    SinglePipeRaceAlgImpl alg(KernelType::AIVEC, DeviceType::ASCEND_950DT_950x, 2);
+uint32_t RunSinglePipeAlg(
+    const std::vector<SanEvent> &events, DeviceType device = DeviceType::ASCEND_950DT_950x, bool expectStall = false) {
+    struct TestAlg : SinglePipeRaceAlgImpl {
+        using SinglePipeRaceAlgImpl::SinglePipeRaceAlgImpl;
+        using SinglePipeRaceAlgImpl::eventContainer_;
+    };
+    const auto kernel = device == DeviceType::ASCEND_950DT_950x ? KernelType::AIVEC : KernelType::MIX;
+    TestAlg alg(kernel, device, 2);
     for (const auto &event : events) {
         alg.Do(event);
     }
@@ -538,7 +546,591 @@ uint32_t RunSinglePipeAlg(const std::vector<SanEvent> &events) {
     finishEvent.type = EventType::SANITIZER_CONTROL_EVENT;
     finishEvent.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
     alg.Do(finishEvent);
-    return alg.GetRaceCount();
+    const auto count = alg.GetRaceCount();
+    EXPECT_EQ(!alg.eventContainer_.IsEmpty(), expectStall);
+    return count;
+}
+
+TEST(RaceAlgImpl, unit_flag_orders_only_matched_cross_pipe_accesses) {
+    struct Scenario {
+        const char *name;
+        uint8_t writeMode;
+        uint8_t readMode;
+        uint16_t rows;
+        bool expectStall;
+        bool repeat = false;
+    };
+    const Scenario scenarios[] = {
+        {"two complete round trips", 3, 3, 16, false, true},
+        {"both directions", 3, 3, 16, false},
+        {"read only waits", 3, 2, 16, true},
+        {"write only waits", 2, 3, 16, true},
+        {"partial read with matching wait and release", 3, 3, 4, false},
+        {"single row of one NZ fractal", 3, 3, 1, false},
+        {"single row without release", 3, 2, 1, true},
+    };
+    for (const auto &scenario : scenarios) {
+        SCOPED_TRACE(scenario.name);
+        RecordParse::ResetSyncInPipeInfo();
+        std::vector<SanEvent> events;
+        KernelRecord multiply{};
+        multiply.recordType = RecordType::MATRIX_MUL_OP;
+        multiply.blockType = BlockType::AICUBE;
+        multiply.serialNo = 1U;
+        auto &matrix = multiply.payload.matrixMulOpRecord;
+        matrix.cmatrixInitVal = true;
+        matrix.dstBlockNum = 1U;
+        matrix.dstBlockSize = 1024U;
+        matrix.m = matrix.n = 16U;
+        matrix.unitFlag = scenario.writeMode;
+        ParseRingRecord(multiply, events);
+
+        KernelRecord fix{};
+        fix.recordType = RecordType::MOV_FP;
+        fix.blockType = BlockType::AICUBE;
+        fix.serialNo = 2U;
+        auto &move = fix.payload.movFpRecord;
+        move.dst = 0x120000000000;
+        move.mSize = scenario.rows;
+        move.nSize = 16U;
+        move.dstStride = move.srcStride = 16U;
+        move.quantPreBits = 32U;
+        move.unitFlag = scenario.readMode;
+        ParseRingRecord(fix, events);
+        multiply.serialNo = 3U;
+        matrix.unitFlag = scenario.repeat ? UNIT_FLAG_WAIT_AND_FLIP : UNIT_FLAG_WAIT;
+        ParseRingRecord(multiply, events);
+        if (scenario.repeat) {
+            fix.serialNo = 4U;
+            move.dst += 4096U;
+            ParseRingRecord(fix, events);
+            multiply.serialNo = 5U;
+            ParseRingRecord(multiply, events);
+            EXPECT_EQ(RunSinglePipeAlg(events, DeviceType::ASCEND_910B4), 0U);
+        }
+
+        struct TestAlg : RaceAlgImpl {
+            using RaceAlgImpl::RaceAlgImpl;
+            using RaceAlgImpl::eventContainer_;
+        };
+        TestAlg alg(KernelType::AICUBE, DeviceType::ASCEND_910B4, 1U);
+        for (const auto &event : events) {
+            EXPECT_NE(event.type, EventType::SYNC_EVENT);
+            alg.Do(event);
+        }
+        SanEvent finish{};
+        finish.type = EventType::SANITIZER_CONTROL_EVENT;
+        finish.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+        alg.Do(finish);
+        EXPECT_EQ(alg.GetRaceCount(), 0U);
+        EXPECT_EQ(!alg.eventContainer_.IsEmpty(), scenario.expectStall);
+    }
+}
+
+SanEvent MakeUnitFlagAccess(PipeType pipe, uint64_t serial, uint8_t mode, uint64_t addr = 0, uint32_t count = 1)
+{
+    SanEvent event{};
+    event.type = EventType::MEM_EVENT;
+    event.loc.blockType = BlockType::AICUBE;
+    event.pipe = pipe;
+    event.serialNo = serial;
+    auto &op = event.eventInfo.memInfo;
+    op.memType = MemType::L0C;
+    op.opType = pipe == PipeType::PIPE_M ? AccessType::WRITE : AccessType::READ;
+    op.addr = addr;
+    op.blockSize = 512U;
+    op.blockNum = count;
+    op.blockStride = op.repeatTimes = 1U;
+    op.l0cUnitFlag = mode;
+    return event;
+}
+
+TEST(L0cUnitFlag, reset_markers_require_cube_and_known_capacity)
+{
+    EventContainer queues;
+    queues.Init(1);
+    SanEvent reset{};
+    reset.type = EventType::REGISTER_EVENT;
+    reset.eventInfo.regInfo.regType = RegisterType::FPC;
+    reset.eventInfo.regInfo.regPayLoad.regVal = FPC_UNIT_FLAG_RESET;
+    L0cUnitFlag known(DeviceType::ASCEND_910B4);
+    L0cUnitFlag unknown(DeviceType::INVALID);
+    reset.loc.blockType = BlockType::AIVEC;
+    EXPECT_FALSE(known.QueueReset(reset, queues, 0));
+    reset.loc.blockType = BlockType::AICUBE;
+    EXPECT_FALSE(unknown.QueueReset(reset, queues, 0));
+    EXPECT_TRUE(queues.IsEmpty());
+    auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 1, UNIT_FLAG_WAIT);
+    EXPECT_EQ(unknown.Replay(read), ReturnType::PROCESS_OK);
+    EXPECT_EQ(known.Replay(read), ReturnType::PROCESS_STALLED);
+    EXPECT_TRUE(known.QueueReset(reset, queues, 0));
+    EXPECT_FALSE(queues.IsEmpty());
+}
+
+TEST(L0cUnitFlag, narrow_fixpipe_releases_the_whole_fractal_only_in_update_mode) {
+    for (auto mode : {UNIT_FLAG_WAIT, UNIT_FLAG_WAIT_AND_FLIP}) {
+        L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+        const auto write = MakeUnitFlagAccess(PipeType::PIPE_M, 2110, UNIT_FLAG_WAIT_AND_FLIP, 0, 2);
+        auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 2116, mode);
+        auto &op = read.eventInfo.memInfo;
+        op.blockSize = 4;
+        op.repeatTimes = 8;
+        op.repeatStride = 16;
+        const auto next = MakeUnitFlagAccess(PipeType::PIPE_M, 2128, UNIT_FLAG_WAIT, 0, 2);
+        ASSERT_EQ(flags.Replay(write), ReturnType::PROCESS_OK);
+        ASSERT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+        const bool released = mode == UNIT_FLAG_WAIT_AND_FLIP;
+        EXPECT_EQ(flags.Replay(next), released ? ReturnType::PROCESS_OK : ReturnType::PROCESS_STALLED);
+        EXPECT_TRUE(flags.Orders(MemEvent(write), MemEvent(read), {0, 4}));
+        EXPECT_TRUE(flags.Orders(MemEvent(write), MemEvent(read), {448, 452}));
+        EXPECT_EQ(flags.Orders(MemEvent(read), MemEvent(next), {0, 4}), released);
+        EXPECT_EQ(flags.Orders(MemEvent(write), MemEvent(next), {0, 1024}), released);
+    }
+}
+
+TEST(L0cUnitFlag, fixpipe_waits_for_each_half_even_with_different_producers) {
+    for (auto mode : {UNIT_FLAG_WAIT, UNIT_FLAG_WAIT_AND_FLIP}) {
+        L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+        const auto set = UNIT_FLAG_WAIT_AND_FLIP;
+        auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 2, mode, 64);
+        read.eventInfo.memInfo.blockSize = 64;
+        ASSERT_EQ(flags.Replay(MakeUnitFlagAccess(PipeType::PIPE_M, 1, set)), ReturnType::PROCESS_OK);
+        EXPECT_EQ(flags.Replay(read), ReturnType::PROCESS_PARTIAL);
+        EXPECT_EQ(flags.Replay(read), ReturnType::PROCESS_STALLED);
+        ASSERT_EQ(flags.Replay(MakeUnitFlagAccess(PipeType::PIPE_M, 3, set, 512)), ReturnType::PROCESS_OK);
+        EXPECT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+        const auto next = MakeUnitFlagAccess(PipeType::PIPE_M, 4, UNIT_FLAG_WAIT, 0, 2);
+        EXPECT_EQ(flags.Replay(next), mode == set ? ReturnType::PROCESS_OK : ReturnType::PROCESS_STALLED);
+    }
+}
+
+TEST(L0cUnitFlag, fixpipe_only_releases_fractals_touched_by_strided_rows) {
+    L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+    const auto write = MakeUnitFlagAccess(PipeType::PIPE_M, 1, UNIT_FLAG_WAIT_AND_FLIP, 0, 6);
+    auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 2, UNIT_FLAG_WAIT_AND_FLIP, 960);
+    auto &op = read.eventInfo.memInfo;
+    op.blockSize = 64;
+    op.repeatTimes = 2;
+    op.repeatStride = 32;
+    const auto next = MakeUnitFlagAccess(PipeType::PIPE_M, 3, UNIT_FLAG_WAIT, 0, 6);
+    ASSERT_EQ(flags.Replay(write), ReturnType::PROCESS_OK);
+    ASSERT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+    EXPECT_EQ(flags.Replay(next), ReturnType::PROCESS_PARTIAL);
+    // 两次读取恰好在第一、第三个分形末尾结束，跳过中间整个分形。
+    EXPECT_TRUE(flags.Orders(MemEvent(write), MemEvent(next), {0, 1024}));
+    EXPECT_FALSE(flags.Orders(MemEvent(write), MemEvent(next), {1024, 2048}));
+    EXPECT_TRUE(flags.Orders(MemEvent(write), MemEvent(next), {2048, 3072}));
+    EXPECT_FALSE(flags.Orders(MemEvent(write), MemEvent(next), {0, 3072}));
+}
+
+TEST(RaceAlgImpl, narrow_fixpipe_checks_only_actual_bytes_for_conflicts) {
+    for (uint64_t addr : {0U, 4U}) {
+        RaceAlgImpl alg(KernelType::AICUBE, DeviceType::ASCEND_910B4, 1U);
+        auto seed = MakeUnitFlagAccess(PipeType::PIPE_M, 0, UNIT_FLAG_WAIT_AND_FLIP, 256);
+        alg.Do(seed);
+        auto write = MakeUnitFlagAccess(PipeType::PIPE_M, 1, 0, addr);
+        write.eventInfo.memInfo.blockSize = 4;
+        auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 2, UNIT_FLAG_WAIT_AND_FLIP);
+        read.eventInfo.memInfo.blockSize = 4;
+        alg.Do(write);
+        alg.Do(read);
+        SanEvent finish{};
+        finish.type = EventType::SANITIZER_CONTROL_EVENT;
+        finish.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+        alg.Do(finish);
+        EXPECT_EQ(alg.GetRaceCount() != 0U, addr == 0U);
+    }
+}
+
+TEST(L0cUnitFlag, barrier_before_set_orders_only_the_covered_range)
+{
+    for (auto pipe : {PipeType::PIPE_M, PipeType::PIPE_FIX}) {
+        const auto peer = pipe == PipeType::PIPE_M ? PipeType::PIPE_FIX : PipeType::PIPE_M;
+        L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+        if (pipe == PipeType::PIPE_FIX) {
+            flags.Replay(MakeUnitFlagAccess(peer, 2249, UNIT_FLAG_WAIT_AND_FLIP, 0, 4));
+        }
+        const auto first = MakeUnitFlagAccess(pipe, 2250, UNIT_FLAG_WAIT, 0, 4);
+        SanEvent barrier{};
+        barrier.loc = first.loc;
+        barrier.pipe = pipe;
+        barrier.serialNo = 2251;
+        barrier.type = EventType::SYNC_EVENT;
+        barrier.eventInfo.syncInfo.opType = SyncType::PIPE_BARRIER;
+        const auto after = MakeUnitFlagAccess(pipe, 2252, UNIT_FLAG_WAIT, 0, 2);
+        const auto read = MakeUnitFlagAccess(peer, 2270, UNIT_FLAG_WAIT_AND_FLIP, 0, 4);
+        flags.Replay(first);
+        flags.Replay(barrier);
+        flags.Replay(after);
+        flags.Replay(MakeUnitFlagAccess(pipe, 2264, UNIT_FLAG_WAIT_AND_FLIP, 0, 2));
+        flags.Replay(read);
+        EXPECT_TRUE(flags.Orders(MemEvent(first), MemEvent(read), {0, 1024}));
+        EXPECT_FALSE(flags.Orders(MemEvent(first), MemEvent(read), {0, 2048}));
+        EXPECT_FALSE(flags.Orders(MemEvent(after), MemEvent(read), {0, 1024}));
+    }
+}
+
+TEST(L0cUnitFlag, only_adjacent_large_k_accumulations_inherit_the_final_set)
+{
+    for (const auto &scenario : {"ordered", "small", "overwrite", "interrupted", "other address"}) {
+        SCOPED_TRACE(scenario);
+        const std::string name(scenario);
+        L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+        auto replay = [&](const SanEvent &event) {
+            flags.CollectMatmul(event);
+            EXPECT_EQ(flags.Replay(event), ReturnType::PROCESS_OK);
+        };
+        auto first = MakeUnitFlagAccess(PipeType::PIPE_M, 1, UNIT_FLAG_WAIT, 0, 2);
+        auto &op = first.eventInfo.memInfo;
+        op.instrClass = InstrClass::CUBE_MATMUL;
+        op.matrixM = op.matrixN = name == "small" ? 32 : 64;
+        replay(first);
+        auto middle = first;
+        middle.serialNo = 2;
+        middle.eventInfo.memInfo.opType = AccessType::MEMCPY_BLOCKS;
+        if (name == "other address") {
+            middle.eventInfo.memInfo.addr = 1024;
+        }
+        replay(middle);
+        if (name == "interrupted") {
+            replay(MakeUnitFlagAccess(PipeType::PIPE_M, 3, 0));
+        }
+        auto last = first;
+        last.serialNo = 4;
+        last.eventInfo.memInfo.l0cUnitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+        if (name != "overwrite") {
+            last.eventInfo.memInfo.opType = AccessType::MEMCPY_BLOCKS;
+        }
+        replay(last);
+        const auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 5, UNIT_FLAG_WAIT);
+        replay(read);
+        EXPECT_EQ(flags.Orders(MemEvent(first), MemEvent(read), {0, 512}), name == "ordered");
+        EXPECT_TRUE(flags.Orders(MemEvent(last), MemEvent(read), {0, 512}));
+    }
+}
+
+TEST(L0cUnitFlag, accumulation_and_single_row_handoff_apply_to_all_configured_devices) {
+    for (const auto &chip : CHIP_INFO_MAP) {
+        SCOPED_TRACE(static_cast<int>(chip.first));
+        L0cUnitFlag flags(chip.first);
+        auto first = MakeUnitFlagAccess(PipeType::PIPE_M, 1, UNIT_FLAG_WAIT, 0, 32);
+        auto &op = first.eventInfo.memInfo;
+        op.instrClass = InstrClass::CUBE_MATMUL;
+        op.matrixM = op.matrixN = 64;
+        flags.CollectMatmul(first);
+        ASSERT_EQ(flags.Replay(first), ReturnType::PROCESS_OK);
+
+        auto last = first;
+        last.serialNo = 2;
+        last.eventInfo.memInfo.opType = AccessType::MEMCPY_BLOCKS;
+        last.eventInfo.memInfo.l0cUnitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+        flags.CollectMatmul(last);
+        ASSERT_EQ(flags.Replay(last), ReturnType::PROCESS_OK);
+
+        auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 3, UNIT_FLAG_WAIT_AND_FLIP);
+        read.eventInfo.memInfo.blockSize = 64;
+        ASSERT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+        EXPECT_TRUE(flags.Orders(MemEvent(first), MemEvent(read), {0, 64}));
+        const auto next = MakeUnitFlagAccess(PipeType::PIPE_M, 4, UNIT_FLAG_WAIT, 0, 2);
+        EXPECT_EQ(flags.Replay(next), ReturnType::PROCESS_OK);
+        EXPECT_TRUE(flags.Orders(MemEvent(last), MemEvent(next), {512, 1024}));
+    }
+}
+
+TEST(L0cUnitFlag, both_pipes_propagate_sets_across_many_round_trips)
+{
+    for (auto pipe : {PipeType::PIPE_FIX, PipeType::PIPE_M}) {
+        L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+        auto observe = [&](PipeType current, uint64_t serial, uint8_t mode) {
+            auto event = MakeUnitFlagAccess(current, serial, mode, 0, 2);
+            flags.Replay(event);
+            return MemEvent(event);
+        };
+        const auto peer = pipe == PipeType::PIPE_M ? PipeType::PIPE_FIX : PipeType::PIPE_M;
+        if (pipe == PipeType::PIPE_FIX) {
+            observe(peer, 0U, UNIT_FLAG_WAIT_AND_FLIP);
+        }
+        const auto first = observe(pipe, 1U, UNIT_FLAG_WAIT_AND_FLIP);
+        const auto wait = observe(peer, 2U, UNIT_FLAG_WAIT);
+        const auto plain = observe(peer, 3U, 0U);
+        const auto middle = observe(peer, 4U, UNIT_FLAG_WAIT_AND_FLIP);
+        const auto last = observe(pipe, 5U, UNIT_FLAG_WAIT_AND_FLIP);
+        const auto next = observe(peer, 6U, UNIT_FLAG_WAIT);
+        const Interval overlap{0, 512};
+        EXPECT_TRUE(flags.Orders(first, wait, overlap));
+        EXPECT_TRUE(flags.Orders(last, middle, overlap));
+        EXPECT_TRUE(flags.Orders(first, last, overlap));
+        EXPECT_TRUE(flags.Orders(middle, next, overlap));
+        EXPECT_TRUE(flags.Orders(first, next, overlap));
+        EXPECT_FALSE(flags.Orders(wait, last, overlap));
+        EXPECT_FALSE(flags.Orders(first, plain, overlap));
+        EXPECT_FALSE(flags.Orders(plain, last, overlap));
+        for (uint64_t i = 5; i < 1005; ++i) {
+            const auto current = observe(i % 2 == 0 ? pipe : peer, i + 2, UNIT_FLAG_WAIT_AND_FLIP);
+            EXPECT_TRUE(flags.Orders(first, current, overlap));
+            EXPECT_FALSE(flags.Orders(wait, current, overlap));
+        }
+    }
+}
+
+TEST(L0cUnitFlag, unit_flag_partial_progress_and_reverse_dependency) {
+    L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+    const auto set = UNIT_FLAG_WAIT_AND_FLIP;
+    const auto seed = MakeUnitFlagAccess(PipeType::PIPE_M, 1, set, 512);
+    const auto write = MakeUnitFlagAccess(PipeType::PIPE_M, 2, set, 0, 2);
+    const auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 3, set, 0, 2);
+    ASSERT_EQ(flags.Replay(seed), ReturnType::PROCESS_OK);
+    ASSERT_EQ(flags.Replay(write), ReturnType::PROCESS_PARTIAL);
+    EXPECT_EQ(flags.Replay(write), ReturnType::PROCESS_STALLED);
+    ASSERT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+    ASSERT_EQ(flags.Replay(write), ReturnType::PROCESS_OK);
+    EXPECT_TRUE(flags.Orders(MemEvent(write), MemEvent(read), {0, 1024}));
+    // 重试只写第二块。第一块已归还，可写；第二块刚置 1，可读。
+    EXPECT_EQ(flags.Replay(MakeUnitFlagAccess(PipeType::PIPE_M, 4, UNIT_FLAG_WAIT)), ReturnType::PROCESS_OK);
+    const auto nextRead = MakeUnitFlagAccess(PipeType::PIPE_FIX, 5, UNIT_FLAG_WAIT, 512);
+    EXPECT_EQ(flags.Replay(nextRead), ReturnType::PROCESS_PARTIAL);
+    EXPECT_EQ(flags.Replay(MakeUnitFlagAccess(PipeType::PIPE_M, 6, set)), ReturnType::PROCESS_OK);
+    EXPECT_EQ(flags.Replay(nextRead), ReturnType::PROCESS_OK);
+}
+
+TEST(L0cUnitFlag, unit_flag_wait_before_producer) {
+    L0cUnitFlag flags(DeviceType::ASCEND_910B4);
+    auto read = MakeUnitFlagAccess(PipeType::PIPE_FIX, 100, UNIT_FLAG_WAIT);
+    auto write = MakeUnitFlagAccess(PipeType::PIPE_M, 101, UNIT_FLAG_WAIT_AND_FLIP, 0, 2);
+    EXPECT_EQ(flags.Replay(read), ReturnType::PROCESS_STALLED);
+    EXPECT_EQ(flags.Replay(write), ReturnType::PROCESS_OK);
+    EXPECT_EQ(flags.Replay(read), ReturnType::PROCESS_OK);
+    EXPECT_TRUE(flags.Orders(MemEvent(read), MemEvent(write), {0, 512}));
+}
+
+TEST(SinglePipeRaceAlgImpl, a5_unit_flag_tracks_l0c_for_all_fixpipe_destinations) {
+    struct Scenario {
+        const char *name;
+        uint16_t columns;
+        uint16_t matrices;
+        uint8_t mode;
+        bool nz2dn;
+        bool reset;
+        bool expectStall;
+    };
+    const Scenario scenarios[] = {
+        {"normal", 32, 0, 3, false, false, false},
+        {"keep", 32, 0, 2, false, false, true},
+        {"two NZ2ND matrices", 16, 2, 3, false, false, false},
+        {"two NZ2DN matrices", 16, 2, 3, true, false, false},
+        {"NZ2ND tail touches all blocks", 20, 1, 3, false, false, false},
+        {"normal tail touches all blocks", 20, 0, 3, false, false, false},
+        {"untouched last column group", 16, 1, 3, false, false, true},
+        {"reset before read", 32, 0, 3, false, true, true},
+    };
+    for (const auto destination : {RecordType::MOV_FP, RecordType::FIX_L0C_TO_L1, RecordType::FIX_L0C_TO_UB}) {
+        SCOPED_TRACE(static_cast<int>(destination));
+        for (const auto &scenario : scenarios) {
+            SCOPED_TRACE(scenario.name);
+            RecordParse::ResetSyncInPipeInfo();
+            std::vector<SanEvent> events;
+            KernelRecord multiply{};
+            multiply.recordType = RecordType::MMAD_A5;
+            multiply.blockType = BlockType::AICUBE;
+            multiply.serialNo = 1U;
+            auto &matrix = multiply.payload.mmadA5Record;
+            matrix.dst = 192U * 1024U;
+            matrix.dstBlockNum = 2U;
+            matrix.m = 16U;
+            matrix.n = 32U;
+            matrix.cmatrixInitVal = true;
+            matrix.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+            ParseRingRecord(multiply, events);
+
+            if (scenario.reset) {
+                KernelRecord reset{};
+                reset.recordType = RecordType::SET_FPC;
+                reset.blockType = BlockType::AICUBE;
+                reset.serialNo = 2U;
+                reset.payload.registerSetRecord.regPayLoad.regVal = FPC_UNIT_FLAG_RESET;
+                ParseRingRecord(reset, events);
+            }
+
+            KernelRecord fix{};
+            fix.recordType = destination;
+            fix.blockType = BlockType::AICUBE;
+            fix.serialNo = 3U;
+            auto &move = fix.payload.movFpRecord;
+            move.isC310 = true;
+            move.src = matrix.dst;
+            move.mSize = matrix.m;
+            move.nSize = scenario.columns;
+            move.srcStride = 16U;
+            move.dstStride = 32U;
+            move.quantPreBits = 32U;
+            move.enNZ2ND = scenario.matrices != 0 && !scenario.nz2dn;
+            move.enNZ2DN = scenario.nz2dn;
+            move.ndNum = scenario.matrices;
+            move.srcNdStride = 16U;
+            move.dstNdStride = 256U;
+            move.srcNzC0Stride = 1U;
+            move.unitFlag = scenario.mode;
+            ParseRingRecord(fix, events);
+            multiply.serialNo = 4U;
+            matrix.unitFlag = UNIT_FLAG_WAIT;
+            ParseRingRecord(multiply, events);
+            for (auto device : {DeviceType::ASCEND_950PR_9579, DeviceType::ASCEND_950DT_9571}) {
+                EXPECT_EQ(RunSinglePipeAlg(events, device, scenario.expectStall) != 0U, scenario.reset);
+            }
+        }
+    }
+}
+
+TEST(SinglePipeRaceAlgImpl, l0c_unit_flag_orders_only_the_released_overlap) {
+    struct Scenario {
+        const char *name;
+        uint8_t publish;
+        uint8_t release;
+        uint8_t acquire;
+        uint16_t fixColumns;
+        uint16_t fixStride;
+        uint64_t fixAddr;
+        bool nz2nd;
+        bool interveningMmad;
+        bool expectRace;
+        bool expectStall = false;
+        bool repeatFix = false;
+        bool fixAfterAcquire = false;
+    };
+    const Scenario scenarios[] = {
+        {"release larger footprint", 3, 3, 2, 128, 64, 0, false, false, false},
+        {"release exact overlap via NZ2ND", 3, 3, 3, 32, 64, 0, true, false, false},
+        {"one NZ2ND tail column touches all blocks", 3, 3, 2, 17, 64, 0, true, false, false},
+        {"no release", 3, 0, 2, 0, 64, 0, false, false, false, true},
+        {"no publish", 2, 3, 2, 128, 64, 0, false, false, true, true},
+        {"keep flag", 3, 2, 2, 128, 64, 0, false, false, false, true},
+        {"unconditional overwrite", 3, 3, 0, 128, 64, 0, false, false, true},
+        {"other range", 3, 3, 2, 16, 64, 65536, false, false, false, true},
+        {"partly covered", 3, 3, 2, 16, 64, 0, false, false, false, true},
+        {"strided footprint with a gap", 3, 3, 2, 32, 128, 0, false, false, false, true},
+        {"intervening MMAD", 3, 3, 2, 128, 64, 0, false, true, true},
+        {"ambiguous second Fixpipe", 3, 3, 2, 128, 64, 0, false, false, false, true, true},
+        {"Fixpipe after acquire", 3, 3, 2, 128, 64, 0, false, false, false, false, false, true},
+    };
+    for (const auto &scenario : scenarios) {
+        SCOPED_TRACE(scenario.name);
+        RecordParse::ResetSyncInPipeInfo();
+        std::vector<SanEvent> events;
+        KernelRecord multiply{};
+        multiply.recordType = RecordType::MATRIX_MUL_OP;
+        multiply.blockType = BlockType::AICUBE;
+        multiply.serialNo = 1U;
+        auto &matrix = multiply.payload.matrixMulOpRecord;
+        matrix.dstBlockNum = 32U;
+        matrix.dstBlockSize = 1024U;
+        matrix.m = 64U;
+        matrix.n = 128U;
+        matrix.unitFlag = scenario.publish;
+        ParseRingRecord(multiply, events);
+
+        if (scenario.fixColumns != 0U) {
+            KernelRecord fix{};
+            fix.recordType = RecordType::MOV_FP;
+            fix.blockType = BlockType::AICUBE;
+            fix.serialNo = scenario.fixAfterAcquire ? 5U : 2U;
+            auto &move = fix.payload.movFpRecord;
+            move.dst = 0x120000000000;
+            move.src = scenario.fixAddr;
+            move.mSize = 64U;
+            move.nSize = scenario.fixColumns;
+            move.dstStride = 512U;
+            move.srcStride = scenario.fixStride;
+            move.quantPreBits = 32U;
+            move.enNZ2ND = scenario.nz2nd;
+            move.ndNum = scenario.nz2nd ? 1U : 0U;
+            move.unitFlag = scenario.release;
+            ParseRingRecord(fix, events);
+            if (scenario.repeatFix) {
+                fix.serialNo = 3U;
+                ParseRingRecord(fix, events);
+            }
+        }
+
+        if (scenario.interveningMmad) {
+            multiply.serialNo = 3U;
+            matrix.unitFlag = 0U;
+            ParseRingRecord(multiply, events);
+        }
+        multiply.serialNo = 4U;
+        matrix.dstBlockNum = 8U;
+        matrix.n = 32U;
+        matrix.cmatrixInitVal = true;
+        matrix.unitFlag = scenario.acquire;
+        ParseRingRecord(multiply, events);
+
+        if (scenario.fixAfterAcquire) {
+            std::stable_sort(events.begin(), events.end(),
+                [](const SanEvent &a, const SanEvent &b) { return a.serialNo < b.serialNo; });
+        }
+        auto count = RunSinglePipeAlg(events, DeviceType::ASCEND_910B4, scenario.expectStall);
+        EXPECT_EQ(count != 0U, scenario.expectRace);
+    }
+}
+
+TEST(SinglePipeRaceAlgImpl, unit_flag_requires_one_release_per_touched_fractal) {
+    struct Scenario {
+        const char *name;
+        uint64_t secondAddr;
+        uint16_t secondRows;
+        uint8_t secondMode;
+        uint32_t secondCore;
+        bool expectStall;
+    };
+    const Scenario scenarios[] = {
+        {"two disjoint releases", 1024, 8, 3, 0, false},
+        {"same fractal twice", 512, 8, 3, 0, true},
+        {"partial second fractal", 1536, 4, 3, 0, false},
+        {"wait without release", 1024, 8, 2, 0, true},
+        {"different core", 1024, 8, 3, 1, true},
+    };
+    for (const auto &scenario : scenarios) {
+        SCOPED_TRACE(scenario.name);
+        RecordParse::ResetSyncInPipeInfo();
+        std::vector<SanEvent> events;
+        KernelRecord multiply{};
+        multiply.recordType = RecordType::MATRIX_MUL_OP;
+        multiply.blockType = BlockType::AICUBE;
+        multiply.serialNo = 1U;
+        auto &matrix = multiply.payload.matrixMulOpRecord;
+        matrix.dstBlockNum = 2U;
+        matrix.dstBlockSize = 1024U;
+        matrix.m = 32U;
+        matrix.n = 16U;
+        matrix.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+        ParseRingRecord(multiply, events);
+
+        KernelRecord fix{};
+        fix.recordType = RecordType::MOV_FP;
+        fix.blockType = BlockType::AICUBE;
+        fix.serialNo = 2U;
+        auto &move = fix.payload.movFpRecord;
+        move.dst = 0x120000000000;
+        move.mSize = 8U;
+        move.nSize = 16U;
+        move.dstStride = 512U;
+        move.srcStride = 16U;
+        move.quantPreBits = 32U;
+        move.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
+        ParseRingRecord(fix, events);
+        fix.serialNo = 3U;
+        move.dst += 4096U;
+        move.src = scenario.secondAddr;
+        move.mSize = scenario.secondRows;
+        move.unitFlag = scenario.secondMode;
+        move.location.blockId = scenario.secondCore;
+        ParseRingRecord(fix, events);
+
+        multiply.serialNo = 4U;
+        matrix.cmatrixInitVal = true;
+        matrix.unitFlag = UNIT_FLAG_WAIT;
+        ParseRingRecord(multiply, events);
+        EXPECT_EQ(RunSinglePipeAlg(events, DeviceType::ASCEND_910B4, scenario.expectStall), 0U);
+    }
 }
 
 // A×C：环两端的两条同址写被完整环保护，不应上报

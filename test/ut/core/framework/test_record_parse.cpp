@@ -669,7 +669,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_normal_movement_and_expect_succ
     record.payload.movFpRecord.srcNdStride = 0;
     record.payload.movFpRecord.srcNzC0Stride = 0;
     record.payload.movFpRecord.quantPreBits= 32;
-    record.payload.movFpRecord.enUnitFlag = false;
+    record.payload.movFpRecord.unitFlag = 0U;
     record.payload.movFpRecord.int8ChannelMerge = false;
     record.payload.movFpRecord.int4ChannelMerge = false;
     record.payload.movFpRecord.channelSplit = false;
@@ -697,7 +697,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_normal_movement_and_expect_succ
     ASSERT_EQ(events[1].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[1].pipe, PipeType::PIPE_FIX);
     memOpInfo = {MemType::GM, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x111, 48, 32, 1, 3, 80, 1};
+        8, 0x111, 48, 32, 1, 3, 80, 32};
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
 }
 
@@ -717,7 +717,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_int8_channal_merging_and_expect
     record.payload.movFpRecord.srcNdStride = 0;
     record.payload.movFpRecord.srcNzC0Stride = 0;
     record.payload.movFpRecord.quantPreBits= 8;
-    record.payload.movFpRecord.enUnitFlag = false;
+    record.payload.movFpRecord.unitFlag = 0U;
     record.payload.movFpRecord.int8ChannelMerge = true;
     record.payload.movFpRecord.int4ChannelMerge = false;
     record.payload.movFpRecord.channelSplit = false;
@@ -745,11 +745,11 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_int8_channal_merging_and_expect
     ASSERT_EQ(events[1].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[1].pipe, PipeType::PIPE_FIX);
     memOpInfo = {MemType::GM, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x111, 32, 32, 1, 1, 32, 1};
+        8, 0x111, 32, 32, 1, 1, 32, 32};
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
 
     memOpInfo = {MemType::GM, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x111 + 32 * 32, 32, 16, 1, 1, 64, 1};
+        8, 0x111 + 32 * 32, 32, 16, 1, 1, 64, 32};
     ASSERT_EQ(events[2].eventInfo.memInfo, memOpInfo);
 }
 
@@ -769,7 +769,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_int4_channal_merging_and_expect
     record.payload.movFpRecord.srcNdStride = 0;
     record.payload.movFpRecord.srcNzC0Stride = 0;
     record.payload.movFpRecord.quantPreBits= 4;
-    record.payload.movFpRecord.enUnitFlag = false;
+    record.payload.movFpRecord.unitFlag = 0U;
     record.payload.movFpRecord.int8ChannelMerge = false;
     record.payload.movFpRecord.int4ChannelMerge = true;
     record.payload.movFpRecord.channelSplit = false;
@@ -797,7 +797,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_int4_channal_merging_and_expect
     ASSERT_EQ(events[1].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[1].pipe, PipeType::PIPE_FIX);
     memOpInfo = {MemType::GM, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x111, 32, 32, 1, 2, 32, 1};
+        8, 0x111, 32, 32, 1, 2, 32, 32};
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
 }
 
@@ -817,7 +817,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_f32_channel_split_and_expect_su
     record.payload.movFpRecord.srcNdStride = 0;
     record.payload.movFpRecord.srcNzC0Stride = 0;
     record.payload.movFpRecord.quantPreBits= 32;
-    record.payload.movFpRecord.enUnitFlag = false;
+    record.payload.movFpRecord.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
     record.payload.movFpRecord.int8ChannelMerge = false;
     record.payload.movFpRecord.int4ChannelMerge = false;
     record.payload.movFpRecord.channelSplit = true;
@@ -836,6 +836,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_f32_channel_split_and_expect_su
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
+    EXPECT_EQ(events[0].eventInfo.memInfo.l0cUnitFlag, 0U);
     memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
         8, 0x0, 64, 64, 1, 2, 64, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
@@ -845,7 +846,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_f32_channel_split_and_expect_su
     ASSERT_EQ(events[1].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[1].pipe, PipeType::PIPE_FIX);
     memOpInfo = {MemType::GM, AccessType::WRITE, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x111, 64, 32, 1, 3, 64, 1};
+        8, 0x111, 64, 32, 1, 3, 64, 32};
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
 }
 
@@ -865,7 +866,7 @@ TEST_F(TestRecordParse, parse_mov_fp_record_with_NZ2ND_conversion_and_expect_suc
     record.payload.movFpRecord.srcNdStride = 15;
     record.payload.movFpRecord.srcNzC0Stride = 0;
     record.payload.movFpRecord.quantPreBits= 32;
-    record.payload.movFpRecord.enUnitFlag = false;
+    record.payload.movFpRecord.unitFlag = 0U;
     record.payload.movFpRecord.int8ChannelMerge = false;
     record.payload.movFpRecord.int4ChannelMerge = false;
     record.payload.movFpRecord.channelSplit = false;
@@ -2547,7 +2548,7 @@ static MarixMulOpRecord CreateMatrixMulOpRecord(void)
     matrixMulOpRecord.src0AlignSize = 512;
     matrixMulOpRecord.src1AlignSize = 512;
     matrixMulOpRecord.dstAlignSize = 512;
-    matrixMulOpRecord.enUnitFlag = 0;
+    matrixMulOpRecord.unitFlag = 0;
     return matrixMulOpRecord;
 }
 
@@ -4761,7 +4762,7 @@ struct MovFpConfig {
     uint16_t srcNdStride;
     uint16_t srcNzC0Stride;
     uint16_t quantPreBits;
-    bool enUnitFlag;
+    uint8_t unitFlag;
     bool int8ChannelMerge;
     bool int4ChannelMerge;
     bool channelSplit;
@@ -4784,7 +4785,7 @@ void SetMovFpRecord(MovFpRecord &record, const MovFpConfig &config)
     record.srcNdStride = config.srcNdStride;
     record.srcNzC0Stride = config.srcNzC0Stride;
     record.quantPreBits = config.quantPreBits;
-    record.enUnitFlag = config.enUnitFlag;
+    record.unitFlag = config.unitFlag;
     record.int8ChannelMerge = config.int8ChannelMerge;
     record.int4ChannelMerge = config.int4ChannelMerge;
     record.channelSplit = config.channelSplit;
@@ -4798,8 +4799,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_normal_movement_and_expe
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 80,
@@ -4811,14 +4811,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_normal_movement_and_expe
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -4832,8 +4831,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_normal_movement_and_expe
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 24, 32, 1, 3, 64, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 24,
+        64, 1, 3, 64, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -4845,13 +4844,54 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_normal_movement_and_expe
     ASSERT_EQ(events[1].eventInfo.memInfo, memOpInfo);
 }
 
+TEST_F(TestRecordParse, parse_c310_fixpipe_uses_64_byte_c0_source_stride)
+{
+    std::vector<SanEvent> events;
+    KernelRecord record{};
+    record.recordType = RecordType::FIX_L0C_TO_L1;
+    MovFpConfig cfg = {.isC310 = true,
+        .dst = 0x1000,
+        .src = 0,
+        .dstStride = 32,
+        .srcStride = 16,
+        .nSize = 16,
+        .mSize = 1,
+        .ndNum = 2,
+        .dstNdStride = 16,
+        .srcNdStride = 16,
+        .srcNzC0Stride = 1,
+        .quantPreBits = 32,
+        .unitFlag = 0U,
+        .int8ChannelMerge = false,
+        .int4ChannelMerge = false,
+        .channelSplit = false,
+        .enNZ2ND = true,
+        .enNZ2DN = false,
+        .blockId = 0};
+    SetMovFpRecord(record.payload.movFpRecord, cfg);
+
+    SanitizerRecord sanitizerRecord;
+    sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
+    sanitizerRecord.payload.kernelRecord = record;
+    RecordParse::Parse(sanitizerRecord, events);
+
+    ASSERT_EQ(events.size(), 4);
+    ASSERT_EQ(events[0].eventInfo.memInfo.memType, MemType::L0C);
+    ASSERT_EQ(events[1].eventInfo.memInfo.memType, MemType::L0C);
+    EXPECT_EQ(events[0].eventInfo.memInfo.blockSize, 64U);
+    EXPECT_EQ(events[1].eventInfo.memInfo.blockSize, 64U);
+    EXPECT_EQ(events[0].eventInfo.memInfo.repeatStride, 16U);
+    EXPECT_EQ(events[1].eventInfo.memInfo.repeatStride, 16U);
+    EXPECT_EQ(events[0].eventInfo.memInfo.addr, 0U);
+    EXPECT_EQ(events[1].eventInfo.memInfo.addr, 1024U);
+}
+
 TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_expect_c0_64_and_l1_write)
 {
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = false,
+    MovFpConfig cfg = {.isC310 = false,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 80,
@@ -4863,14 +4903,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_expect_c0_64_and_l1_writ
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -4899,8 +4938,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_l1_write_covers_full_til
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = false,
+    MovFpConfig cfg = {.isC310 = false,
         .dst = 0x800,
         .src = 0x0,
         .dstStride = 32,
@@ -4912,14 +4950,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_l1_write_covers_full_til
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 16,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -4941,8 +4978,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int8_channel_merge_l1_wr
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = false,
+    MovFpConfig cfg = {.isC310 = false,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 32,
@@ -4954,14 +4990,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int8_channel_merge_l1_wr
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 8,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = true,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -4995,8 +5030,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int4_channel_merge_l1_wr
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = false,
+    MovFpConfig cfg = {.isC310 = false,
         .dst = 0x222,
         .src = 0x0,
         .dstStride = 32,
@@ -5008,14 +5042,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_int4_channel_merge_l1_wr
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 4,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = true,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5040,8 +5073,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_channel_split_l1_write)
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = false,
+    MovFpConfig cfg = {.isC310 = false,
         .dst = 0x333,
         .src = 0x0,
         .dstStride = 32,
@@ -5053,14 +5085,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_c220_channel_split_l1_write)
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = true,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5086,8 +5117,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int8_channal_merging_and
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 32,
@@ -5099,14 +5129,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int8_channal_merging_and
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 8,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = true,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5120,8 +5149,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int8_channal_merging_and
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 32, 32, 1, 3, 32, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 32,
+        64, 1, 3, 32, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5142,8 +5171,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int4_channal_merging_and
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 32,
@@ -5155,14 +5183,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int4_channal_merging_and
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 4,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = true,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5176,8 +5203,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_int4_channal_merging_and
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 32, 32, 1, 8, 32, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 32,
+        64, 1, 8, 32, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5194,8 +5221,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_f32_channel_split_and_ex
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 64,
@@ -5207,14 +5233,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_f32_channel_split_and_ex
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = true,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5228,8 +5253,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_f32_channel_split_and_ex
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 64, 32, 1, 2, 64, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 64,
+        64, 1, 2, 64, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5246,8 +5271,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2ND_conversion_and_exp
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 48,
@@ -5259,14 +5283,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2ND_conversion_and_exp
         .srcNdStride = 15,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = true,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5280,8 +5303,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2ND_conversion_and_exp
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 48, 32, 1, 1, 80, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 48,
+        64, 1, 1, 80, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5298,8 +5321,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2DN_conversion_and_exp
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_L1;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 48,
@@ -5311,14 +5333,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2DN_conversion_and_exp
         .srcNdStride = 15,
         .srcNzC0Stride = 2,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = UNIT_FLAG_WAIT_AND_FLIP,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = true,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5332,8 +5353,9 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_L1_record_with_NZ2DN_conversion_and_exp
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 48, 32, 2, 1, 80, 64};
+    EXPECT_EQ(events[0].eventInfo.memInfo.l0cUnitFlag, 0U);
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 48,
+        64, 2, 1, 80, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5350,8 +5372,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_normal_movement_and_expe
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 80,
@@ -5363,14 +5384,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_normal_movement_and_expe
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5384,8 +5404,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_normal_movement_and_expe
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 24, 32, 1, 3, 64, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 24,
+        64, 1, 3, 64, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5402,8 +5422,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int8_channal_merging_and
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 32,
@@ -5415,14 +5434,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int8_channal_merging_and
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 8,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = true,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5436,8 +5454,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int8_channal_merging_and
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 32, 32, 1, 3, 32, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 32,
+        64, 1, 3, 32, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5458,8 +5476,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int4_channal_merging_and
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 32,
@@ -5471,14 +5488,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int4_channal_merging_and
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 4,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = true,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5492,8 +5508,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_int4_channal_merging_and
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 32, 32, 1, 8, 32, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 32,
+        64, 1, 8, 32, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5510,8 +5526,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_f32_channel_split_and_ex
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 64,
@@ -5523,14 +5538,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_f32_channel_split_and_ex
         .srcNdStride = 0,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = true,
         .enNZ2ND = false,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5544,8 +5558,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_f32_channel_split_and_ex
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 64, 32, 1, 2, 64, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 64,
+        64, 1, 2, 64, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5562,8 +5576,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2ND_conversion_and_exp
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 48,
@@ -5575,14 +5588,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2ND_conversion_and_exp
         .srcNdStride = 15,
         .srcNzC0Stride = 0,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = true,
         .enNZ2DN = false,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5596,8 +5608,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2ND_conversion_and_exp
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 48, 32, 1, 1, 80, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 48,
+        64, 1, 1, 80, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event
@@ -5614,8 +5626,7 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2DN_conversion_and_exp
     std::vector<SanEvent> events;
     KernelRecord record{};
     record.recordType = RecordType::FIX_L0C_TO_UB;
-    MovFpConfig cfg = {
-        .isC310 = true,
+    MovFpConfig cfg = {.isC310 = true,
         .dst = 0x111,
         .src = 0x0,
         .dstStride = 48,
@@ -5627,14 +5638,13 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2DN_conversion_and_exp
         .srcNdStride = 15,
         .srcNzC0Stride = 2,
         .quantPreBits = 32,
-        .enUnitFlag = false,
+        .unitFlag = 0U,
         .int8ChannelMerge = false,
         .int4ChannelMerge = false,
         .channelSplit = false,
         .enNZ2ND = false,
         .enNZ2DN = true,
-        .blockId = 0
-    };
+        .blockId = 0};
     SetMovFpRecord(record.payload.movFpRecord, cfg);
     SanitizerRecord sanitizerRecord;
     sanitizerRecord.version = RecordVersion::KERNEL_RECORD;
@@ -5648,8 +5658,8 @@ TEST_F(TestRecordParse, parse_fix_L0C_to_UB_record_with_NZ2DN_conversion_and_exp
     ASSERT_EQ(events[0].loc.coreId, 0);
     ASSERT_EQ(events[0].type, EventType::MEM_EVENT);
     ASSERT_EQ(events[0].pipe, PipeType::PIPE_FIX);
-    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE,
-        8, 0x0, 48, 32, 2, 1, 80, 64};
+    memOpInfo = {MemType::L0C, AccessType::READ, DEFAULT_VECTOR_MASK, MaskMode::MASK_NORM, InstrName::NONE, 8, 0x0, 48,
+        64, 2, 1, 80, 64};
     ASSERT_EQ(events[0].eventInfo.memInfo, memOpInfo);
 
     // 校验写内存event

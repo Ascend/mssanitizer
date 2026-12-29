@@ -26,6 +26,88 @@ using namespace Sanitizer;
 
 namespace SanitizerTest {
 
+TEST(CrossCoreRaceAlgImpl, unit_flag_transfers_only_matched_predecessors_to_ffts)
+{
+    auto run = [](uint8_t mMode, uint8_t fixMode, uint64_t fixAddr, bool reset, bool lateWait) {
+        struct TestAlg : CrossCoreRaceAlgImpl {
+            using CrossCoreRaceAlgImpl::CrossCoreRaceAlgImpl;
+            using CrossCoreRaceAlgImpl::eventContainer_;
+        };
+        TestAlg alg(KernelType::MIX, DeviceType::ASCEND_910B4, 2);
+        SanEvent event{};
+        event.loc.blockType = BlockType::AICUBE;
+        auto send = [&](EventType type, PipeType pipe) {
+            event.type = type;
+            event.pipe = pipe;
+            ++event.serialNo;
+            alg.Do(event);
+        };
+        auto memory = [&](PipeType pipe, MemType type, AccessType access, uint64_t addr, uint8_t mode) {
+            auto &op = event.eventInfo.memInfo;
+            op = MemOpInfo{};
+            op.memType = type;
+            op.opType = access;
+            op.addr = addr;
+            op.blockNum = op.repeatTimes = 1;
+            op.blockSize = pipe == PipeType::PIPE_M ? 1024 : 512;
+            op.l0cUnitFlag = mode;
+            send(EventType::MEM_EVENT, pipe);
+        };
+        auto sync = [&](PipeType src, PipeType dst) {
+            auto &info = event.eventInfo.syncInfo;
+            info = SyncOpInfo{};
+            info.srcPipe = src;
+            info.dstPipe = dst;
+            info.opType = SyncType::SET_FLAG;
+            send(EventType::SYNC_EVENT, src);
+            info.opType = SyncType::WAIT_FLAG;
+            send(EventType::SYNC_EVENT, dst);
+        };
+        memory(PipeType::PIPE_MTE2, MemType::GM, AccessType::READ, 0x10000, 0);
+        sync(PipeType::PIPE_MTE2, PipeType::PIPE_MTE1);
+        if (!lateWait) {
+            sync(PipeType::PIPE_MTE1, PipeType::PIPE_M);
+        }
+        memory(PipeType::PIPE_M, MemType::L0C, AccessType::MEMCPY_BLOCKS, 0, mMode);
+        if (lateWait) {
+            sync(PipeType::PIPE_MTE1, PipeType::PIPE_M);
+        }
+        if (reset) {
+            event.eventInfo.regInfo.regType = RegisterType::FPC;
+            event.eventInfo.regInfo.regPayLoad.regVal = FPC_UNIT_FLAG_RESET;
+            send(EventType::REGISTER_EVENT, PipeType::PIPE_S);
+        }
+        memory(PipeType::PIPE_FIX, MemType::L0C, AccessType::READ, fixAddr, fixMode);
+        auto &ffts = event.eventInfo.fftsSyncInfo;
+        ffts = FftsSyncInfo{};
+        ffts.mode = 2;
+        ffts.vecSubBlockDim = 2;
+        ffts.opType = SyncType::FFTS_SYNC;
+        ffts.dstPipe = PipeType::PIPE_FIX;
+        send(EventType::CROSS_CORE_SYNC_EVENT, PipeType::PIPE_FIX);
+        event.loc.blockType = BlockType::AIVEC;
+        ffts.opType = SyncType::WAIT_FLAG_DEV;
+        ffts.dstPipe = PipeType::PIPE_S;
+        send(EventType::CROSS_CORE_SYNC_EVENT, PipeType::PIPE_S);
+        memory(PipeType::PIPE_MTE3, MemType::GM, AccessType::WRITE, 0x10000, 0);
+        event.eventInfo.sanitizerControlInfo.type = SanitizerControlType::KERNEL_FINISH;
+        send(EventType::SANITIZER_CONTROL_EVENT, PipeType::PIPE_S);
+        auto count = alg.GetRaceCount();
+        const bool blocked = fixMode != 0 && (mMode != 3 || fixAddr + 512 > 1024 || reset);
+        EXPECT_EQ(alg.eventContainer_.IsEmpty(), !blocked);
+        return count;
+    };
+    EXPECT_EQ(run(3, 3, 0, false, false), 0U);
+    EXPECT_EQ(run(3, 2, 0, false, false), 0U);
+    EXPECT_EQ(run(2, 3, 0, false, false), 0U);
+    EXPECT_EQ(run(3, 3, 512, false, false), 0U);
+    EXPECT_EQ(run(3, 3, 576, false, false), 0U);
+    EXPECT_EQ(run(3, 3, 1024, false, false), 0U);
+    EXPECT_EQ(run(3, 3, 0, true, false), 0U);
+    EXPECT_EQ(run(3, 3, 0, false, true), 1U);
+    EXPECT_EQ(run(3, 0, 0, false, false), 1U);
+}
+
 TEST(CrossCoreRaceAlgImpl, race_alg_can_detect_race_events_expect_success)
 {
     CrossCoreRaceAlgImpl alg(KernelType::AIVEC, DeviceType::ASCEND_910B1, 3);

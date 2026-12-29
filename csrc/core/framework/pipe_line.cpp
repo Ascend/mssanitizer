@@ -96,7 +96,11 @@ PipeState PipeLine::Process()
     if (!func_) {
         return PipeState::EXCEPTION;
     }
-    if (func_(event) == ReturnType::PROCESS_OK) {
+    const auto result = func_(event);
+    if (result == ReturnType::PROCESS_PARTIAL) {
+        events_.UpdateProgressCount();
+    }
+    if (result == ReturnType::PROCESS_OK) {
         events_.Pop();
         return PipeState::CHECK_CUR_PIPE;
     } else {

@@ -49,6 +49,7 @@ TEST(DbiCubeInstructions, mmad_expect_get_correct_records)
     record.m = 64;
     record.k = 128;
     record.n = 64;
+    record.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
     record.cmatrixInitVal = 1;
     record.src0Dtype = DetailedDataType::F16;
     record.src1Dtype = DetailedDataType::F16;
@@ -58,6 +59,7 @@ TEST(DbiCubeInstructions, mmad_expect_get_correct_records)
     SetConfByUint<11, 0>(config, record.m);
     SetConfByUint<23, 12>(config, record.k);
     SetConfByUint<35, 24>(config, record.n);
+    SetConfByUint<56, 55>(config, record.unitFlag);
     SetConfByUint<63, 63>(config, 1);
 
     __sanitizer_report_mad_f16_f32(memInfo.data(), record.location.pc, 0,

@@ -88,6 +88,8 @@ public:
     const SanEvent &Front() const;
     // 将当前队列的头部事件出队，表示事件处理完成
     void Pop();
+    // 事件出队或本次回放新完成部分 L0C 块时，两个计数器各加 1。
+    void UpdateProgressCount();
     // 判断当前队列为空
     bool IsCurQueEmpty() const;
     // 判断是否满足条件切换到下一个block
@@ -102,6 +104,8 @@ public:
     bool IsAllDeviceStuck() const;
     // 打印卡住的事件serialNo
     void PrintStuckSerialNo() const;
+    // 回放因所有设备阻塞而退出时，返回第一个仍有待处理事件的队列。
+    const SanEventQueue *GetStuckQueue() const;
     // 遍历所有非空队列的首个事件，供外部回调使用
     void ForEachFrontEvent(const std::function<void(const SanEvent &)> &func) const;
     // 切换到下一个 device
@@ -135,10 +139,10 @@ private:
     uint32_t deviceNum_ = 0;
     uint32_t maxBlockNum_ = 0;
 
-    // 用于记录本轮 block 出队事件数
-    uint32_t blockPopCount_ = 0U;
-    // 用于记录本轮 device 出队事件数
-    uint32_t devicePopCount_ = 0U;
+    // 当前 block 遍历一轮流水期间，事件全部或部分完成的次数
+    uint32_t blockProgressCount_ = 0U;
+    // 当前 device 遍历一轮 block 期间，事件全部或部分完成的次数
+    uint32_t deviceProgressCount_ = 0U;
     // 当前 block 是否阻塞，用于控制 block 切换
     bool isBlockStuck_ = false;
     // 当前 device 是否阻塞，用于控制 device 切换

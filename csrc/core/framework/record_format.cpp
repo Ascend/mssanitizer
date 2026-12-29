@@ -841,25 +841,16 @@ std::ostream &operator<<(std::ostream &os, MovBtRecord const &record)
 
 std::ostream &operator<<(std::ostream &os, MovFpRecord const &record)
 {
-    return os << record.location
-              << ", " << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec
-              << ";" << "stride:" << record.dstStride
-              << ";" << "ndstride:" << record.dstNdStride
-              << ");" << "src:(" << "addr:0x" << std::hex << record.src << std::dec
-              << ";" << "stride:" << record.srcStride
-              << ";" << "ndstride:" << record.srcNdStride
-              << ";" << "nzC0stride:" << record.srcNzC0Stride
-              << ");" << "nsize:" << record.nSize
-              << ";" << "msize:" << record.mSize
-              << ";" << "ndnum:" << record.ndNum
-              << ";" << "uintflag:" << record.enUnitFlag
-              << ";" << "quantPreBits:" << record.quantPreBits
-              << ";" << "int8channelmerge:" << record.int8ChannelMerge
-              << ";" << "int4channelmerge:" << record.int4ChannelMerge
-              << ";" << "channelsplit:" << record.channelSplit
-              << ";" << "ennz2nd:" << record.enNZ2ND
-              << ";" << "ennz2dn:" << record.enNZ2DN
-              << ";" << "isC310:" << record.isC310;
+    return os << record.location << ", " << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec << ";"
+              << "stride:" << record.dstStride << ";" << "ndstride:" << record.dstNdStride << ");" << "src:("
+              << "addr:0x" << std::hex << record.src << std::dec << ";" << "stride:" << record.srcStride << ";"
+              << "ndstride:" << record.srcNdStride << ";" << "nzC0stride:" << record.srcNzC0Stride << ");"
+              << "nsize:" << record.nSize << ";" << "msize:" << record.mSize << ";" << "ndnum:" << record.ndNum << ";"
+              << "uintflag:" << static_cast<uint32_t>(record.unitFlag) << ";"
+              << "quantPreBits:" << record.quantPreBits << ";" << "int8channelmerge:" << record.int8ChannelMerge << ";"
+              << "int4channelmerge:" << record.int4ChannelMerge << ";" << "channelsplit:" << record.channelSplit << ";"
+              << "ennz2nd:" << record.enNZ2ND << ";" << "ennz2dn:" << record.enNZ2DN << ";"
+              << "isC310:" << record.isC310;
 }
 
 std::ostream &operator<<(std::ostream &os, VecDupRecord const &record)
@@ -951,27 +942,19 @@ std::ostream &operator<<(std::ostream &os, BinaryOpRecord const &record)
 
 std::ostream &operator<<(std::ostream &os, MarixMulOpRecord const &record)
 {
-    return os << record.location
-              << ", " << "m:" << record.m
-              << ";" << "k:" << record.k
-              << ";" << "n:" << record.n
-              << ";" << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec
-              << ";" << "blocksize:" << record.dstBlockSize
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.dstBlockNum)
-              << ";" << "align:" << static_cast<uint32_t>(record.dstAlignSize)
-              << ");" << "src0:(" << "addr:0x" << std::hex << record.src0 << std::dec
-              << ";" << "repeat:" <<static_cast<uint32_t>(record.src0Repeat)
-              << ";" << "blocksize:" << record.src0BlockSize
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.src0BlockNum)
-              << ";" << "rptstride:" << record.src0RepeatStride
-              << ";" << "align:" << record.src0AlignSize
-              << ");" << "src1:(" << "addr:0x" << std::hex << record.src1 << std::dec
-              << ";" << "blocksize:" << record.src1BlockSize
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.src1BlockNum)
-              << ";" << "align:" << record.src1AlignSize
-              << ");" << "bias:(" << "initval:" << static_cast<uint32_t>(record.cmatrixInitVal)
-              << ";" << "source:" << static_cast<uint32_t>(record.cmatrixSource)
-              << ";" << "uintflag:" << record.enUnitFlag << ")";
+    return os << record.location << ", " << "m:" << record.m << ";" << "k:" << record.k << ";" << "n:" << record.n
+              << ";" << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec << ";"
+              << "blocksize:" << record.dstBlockSize << ";" << "blocknum:" << static_cast<uint32_t>(record.dstBlockNum)
+              << ";" << "align:" << static_cast<uint32_t>(record.dstAlignSize) << ");" << "src0:(" << "addr:0x"
+              << std::hex << record.src0 << std::dec << ";" << "repeat:" << static_cast<uint32_t>(record.src0Repeat)
+              << ";" << "blocksize:" << record.src0BlockSize << ";"
+              << "blocknum:" << static_cast<uint32_t>(record.src0BlockNum) << ";"
+              << "rptstride:" << record.src0RepeatStride << ";" << "align:" << record.src0AlignSize << ");" << "src1:("
+              << "addr:0x" << std::hex << record.src1 << std::dec << ";" << "blocksize:" << record.src1BlockSize << ";"
+              << "blocknum:" << static_cast<uint32_t>(record.src1BlockNum) << ";" << "align:" << record.src1AlignSize
+              << ");" << "bias:(" << "initval:" << static_cast<uint32_t>(record.cmatrixInitVal) << ";"
+              << "source:" << static_cast<uint32_t>(record.cmatrixSource) << ";"
+              << "uintflag:" << static_cast<uint32_t>(record.unitFlag) << ")";
 }
 
 std::ostream &operator<<(std::ostream &os, VecRegPropCoordOpRecord const &record)
@@ -1543,23 +1526,17 @@ std::ostream &operator<<(std::ostream &os, DetailedDataType type)
 
 std::ostream &operator<<(std::ostream &os, MmadA5Record const &record)
 {
-    return os << record.location
-              << ", " << "m:" << record.m
-              << ";" << "k:" << record.k
-              << ";" << "n:" << record.n
-              << ";" << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.dstBlockNum)
-              << ");" << "src0:(" << "addr:0x" << std::hex << record.src0 << std::dec
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.src0BlockNum)
-              << ";" << "align:" << record.src0AlignSize
-              << ";" << "dtype:" << record.src0Dtype
-              << ");" << "src1:(" << "addr:0x" << std::hex << record.src1 << std::dec
-              << ";" << "blocknum:" << static_cast<uint32_t>(record.src1BlockNum)
-              << ";" << "align:" << record.src1AlignSize
-              << ";" << "dtype:" << record.src1Dtype
-              << ");" << "bias:(" << "initval:" << static_cast<uint32_t>(record.cmatrixInitVal)
-              << ";" << "source:" << static_cast<uint32_t>(record.cmatrixSource)
-              << ";" << "uintflag:" << record.enUnitFlag << ")";
+    return os << record.location << ", " << "m:" << record.m << ";" << "k:" << record.k << ";" << "n:" << record.n
+              << ";" << "dst:(" << "addr:0x" << std::hex << record.dst << std::dec << ";"
+              << "blocknum:" << static_cast<uint32_t>(record.dstBlockNum) << ");" << "src0:(" << "addr:0x" << std::hex
+              << record.src0 << std::dec << ";" << "blocknum:" << static_cast<uint32_t>(record.src0BlockNum) << ";"
+              << "align:" << record.src0AlignSize << ";" << "dtype:" << record.src0Dtype << ");" << "src1:("
+              << "addr:0x" << std::hex << record.src1 << std::dec << ";"
+              << "blocknum:" << static_cast<uint32_t>(record.src1BlockNum) << ";" << "align:" << record.src1AlignSize
+              << ";" << "dtype:" << record.src1Dtype << ");" << "bias:("
+              << "initval:" << static_cast<uint32_t>(record.cmatrixInitVal) << ";"
+              << "source:" << static_cast<uint32_t>(record.cmatrixSource) << ";"
+              << "uintflag:" << static_cast<uint32_t>(record.unitFlag) << ")";
 }
 
 std::ostream &operator<<(std::ostream &os, Vbs32Record const &record)

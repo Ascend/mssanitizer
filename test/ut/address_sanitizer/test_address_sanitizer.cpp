@@ -2684,7 +2684,7 @@ static MarixMulOpRecord CreateMatrixMulOpRecord(void)
     matrixMulOpRecord.src1BlockSize = SRC1_BLOCK_SIZE;
     matrixMulOpRecord.cmatrixInitVal = 0;
     matrixMulOpRecord.cmatrixSource = 0;
-    matrixMulOpRecord.enUnitFlag = true;
+    matrixMulOpRecord.unitFlag = UNIT_FLAG_WAIT_AND_FLIP;
     return matrixMulOpRecord;
 }
 
@@ -2700,7 +2700,8 @@ TEST(AddressSanitizer, parse_matrix_mul_l0c_op_record_expect_get_correct_memory_
     std::vector<MemOpRecord> records;
     std::vector<SanEvent> events;
     RecordPreProcess::GetInstance().Process(sanitizerRecord, events);
-    ASSERT_EQ(events.size(), 5);
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_EQ(events[2].eventInfo.memInfo.l0cUnitFlag, UNIT_FLAG_WAIT_AND_FLIP);
     ConvertSanEventsToMemOpRecords(events, records);
     ASSERT_EQ(records.size(), 4);
     ASSERT_EQ(records[0].type, MemOpType::LOAD);
@@ -4142,17 +4143,15 @@ TEST(AddressSanitizer, illegal_read_of_load_l1_2d_expect_reported_in_init_check)
     ASSERT_NE(msg.find("0x4000"), std::string::npos);
 }
 
-TEST(AddressSanitizer, disable_initcheck_suppresses_uninit_and_keeps_memcheck_errors)
-{
+TEST(AddressSanitizer, disable_initcheck_suppresses_uninit_and_keeps_memcheck_errors) {
     Config config{.memCheck = true, .initCheck = true};
     std::string msg;
     auto asan = CreateAsanWithConfig(config, msg);
     ASSERT_NE(asan, nullptr);
 
-    AddErrorMsgToAsan(asan, MemErrorType::UNINITIALIZED_READ, AddressSpace::L1, SUPPRESSED_ADDR,
-                      RecordType::MOV_UB_TO_L1);
-    AddErrorMsgToAsan(asan, MemErrorType::ILLEGAL_ADDR_READ, AddressSpace::L1, KEPT_ADDR,
-                      RecordType::MOV_UB_TO_L1);
+    AddErrorMsgToAsan(
+        asan, MemErrorType::UNINITIALIZED_READ, AddressSpace::L1, SUPPRESSED_ADDR, RecordType::MOV_UB_TO_L1);
+    AddErrorMsgToAsan(asan, MemErrorType::ILLEGAL_ADDR_READ, AddressSpace::L1, KEPT_ADDR, RecordType::MOV_UB_TO_L1);
     asan->DisableInitCheck();
     EXPECT_FALSE(asan->IsInitCheckEnabled());
     EXPECT_FALSE(asan->GetEffectiveConfig().initCheck);
@@ -4169,8 +4168,7 @@ TEST(AddressSanitizer, disable_initcheck_suppresses_uninit_and_keeps_memcheck_er
     EXPECT_TRUE(asan->IsInitCheckEnabled());
 }
 
-TEST(AddressSanitizer, disabled_initcheck_skips_shadow_load_checks)
-{
+TEST(AddressSanitizer, disabled_initcheck_skips_shadow_load_checks) {
     Config config{};
     config.initCheck = true;
     std::string msg;

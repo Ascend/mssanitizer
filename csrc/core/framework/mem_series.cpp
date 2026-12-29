@@ -19,13 +19,9 @@
 
 namespace Sanitizer {
 
-Interval BlkSeries::GetCurItv() const
-{
-    return curInterval_;
-}
+Interval BlkSeries::GetCurItv() const { return curInterval_; }
 
-bool BlkSeries::Move2NextItv()
-{
+bool BlkSeries::Move2NextItv() {
     if (curBlockIdx_ + 1 >= blockNum_) {
         return false;
     }
@@ -34,14 +30,12 @@ bool BlkSeries::Move2NextItv()
     return true;
 }
 
-void BlkSeries::UpdateCurItv()
-{
+void BlkSeries::UpdateCurItv() {
     curInterval_.start = addr_ + curBlockIdx_ * blockSize_ * blockStride_;
     curInterval_.end = curInterval_.start + (curBlockIdx_ == blockNum_ - 1 ? lastBlockSize_ : blockSize_);
 }
 
-MemSeries::MemSeries(const MemOpInfo memOpInfo) : nextLeftMostIdx_(0)
-{
+MemSeries::MemSeries(const MemOpInfo memOpInfo) : nextLeftMostIdx_(0) {
     uint64_t addr = memOpInfo.addr;
     uint64_t blockNum = memOpInfo.blockNum;
     uint64_t repeatTimes = 0;
@@ -63,8 +57,7 @@ MemSeries::MemSeries(const MemOpInfo memOpInfo) : nextLeftMostIdx_(0)
 }
 
 // 重复从优先级队列获取队首元素，以延长(合并)当前连续区间，直到无法延长。通过出参返回当前合并后的区间
-bool MemSeries::GetNextItv(Interval & outInterval)
-{
+bool MemSeries::GetNextItv(Interval &outInterval) {
     if (leftMostIntervals_.empty()) {
         return false;
     }

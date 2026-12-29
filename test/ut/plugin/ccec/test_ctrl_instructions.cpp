@@ -123,6 +123,24 @@ static std::vector<uint8_t> CreateRegisterCheckMemInfo()
     return memInfo;
 }
 
+TEST(CtrlInstructions, racecheck_and_synccheck_record_only_unit_flag_reset_without_register_check) {
+    for (bool race : {true, false}) {
+        std::vector<uint8_t> memInfo(MEM_INFO_SIZE, 0);
+        RecordGlobalHead head{};
+        head.checkParms.racecheck = race;
+        head.checkParms.synccheck = !race;
+        std::copy_n(reinterpret_cast<uint8_t const *>(&head), sizeof(head), memInfo.begin());
+        __sanitizer_report_set_fpc(memInfo.data(), 0, 0, 0, 123456U);
+        __sanitizer_report_set_fpc(memInfo.data(), 0, 0, 0, FPC_UNIT_FLAG_RESET);
+        auto block = reinterpret_cast<const RecordBlockHead *>(memInfo.data() + sizeof(head));
+        ASSERT_EQ(block->recordWriteCount, 1U);
+        auto ptr = memInfo.data() + sizeof(head) + sizeof(RecordBlockHead);
+        ASSERT_EQ(*reinterpret_cast<const RecordType *>(ptr), RecordType::SET_FPC);
+        auto record = reinterpret_cast<const RegisterSetRecord *>(ptr + sizeof(RecordType));
+        EXPECT_EQ(record->regPayLoad.regVal, FPC_UNIT_FLAG_RESET);
+    }
+}
+
 TEST(CtrlInstructions, set_other_register_instructions_with_initcheck_expect_record) {
     uint64_t cfg = 0x123456789ABCDEF0UL;
     auto recPtr = [](std::vector<uint8_t> &m) {

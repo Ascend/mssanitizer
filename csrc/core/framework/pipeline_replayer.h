@@ -25,6 +25,7 @@
 
 #include "event_container.h"
 #include "pipe_line.h"
+#include "l0c_unit_flag.h"
 #include "sync_event_data_base.h"
 #include "platform_config.h"
 #include "cross_core_sync_info_container.h"
@@ -86,6 +87,7 @@ private:
 
     // 收集阶段内存事件总数（replayedRecords_ 预分配用）
     uint64_t memEventCount_ = 0U;
+    L0cUnitFlag unitFlag_{DeviceType::INVALID, false};
     bool compactMemoryRuns_ = false;
     std::vector<uint8_t> lastWasMemoryRun_;
 
@@ -113,14 +115,11 @@ inline bool NeedExpandBlockDim(KernelType kernelType, DeviceType deviceType)
     return kernelType == KernelType::MIX && HasSubBlocks(deviceType);
 }
 
-inline uint32_t GetEventExpandBlockIndex(const SanEvent &event, DeviceType deviceType = DeviceType::INVALID)
-{
+inline uint32_t GetEventExpandBlockIndex(const SanEvent &event, DeviceType deviceType = DeviceType::INVALID) {
     const uint8_t vecSub = GetVecSubBlockDim(deviceType);
     const uint8_t mixSub = GetMixSubBlockDim(deviceType);
-    uint32_t aicoreIndex =
-        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId / vecSub : event.loc.coreId;
-    uint32_t subBlockIndex =
-        event.loc.blockType == BlockType::AIVEC ? event.loc.coreId % vecSub : vecSub;
+    uint32_t aicoreIndex = event.loc.blockType == BlockType::AIVEC ? event.loc.coreId / vecSub : event.loc.coreId;
+    uint32_t subBlockIndex = event.loc.blockType == BlockType::AIVEC ? event.loc.coreId % vecSub : vecSub;
     return aicoreIndex * mixSub + subBlockIndex;
 }
 
@@ -128,10 +127,8 @@ inline uint32_t GetEventExpandBlockIndex(const SanEvent &event, DeviceType devic
 inline uint32_t GetEventExpandBlockIndexByLoc(const LocInfo &loc, DeviceType deviceType = DeviceType::INVALID) {
     const uint8_t vecSub = GetVecSubBlockDim(deviceType);
     const uint8_t mixSub = GetMixSubBlockDim(deviceType);
-    uint32_t aicoreIndex =
-        loc.blockType == BlockType::AIVEC ? loc.coreId / vecSub : loc.coreId;
-    uint32_t subBlockIndex =
-        loc.blockType == BlockType::AIVEC ? loc.coreId % vecSub : vecSub;
+    uint32_t aicoreIndex = loc.blockType == BlockType::AIVEC ? loc.coreId / vecSub : loc.coreId;
+    uint32_t subBlockIndex = loc.blockType == BlockType::AIVEC ? loc.coreId % vecSub : vecSub;
     return aicoreIndex * mixSub + subBlockIndex;
 }
 

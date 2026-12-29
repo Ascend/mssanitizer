@@ -138,33 +138,6 @@ void CreatePipeDdrSyncEvent(const KernelRecord &record, std::vector<SanEvent> &e
     }
 }
 
-/* unit-flag用于CUBE指令（如MMAD）和MTE指令（如MOV_L0C_TO_OUT）之间的同步
- *   相较于set_flag/wait_flag这种指令级别的同步：
- *     PIPE_M     |___________2048B___________|
- *     PIPE_FIX                               |___________2048B___________|
- *   unit-flag能提供基于内存块的更细粒度同步：
- *     PIPE_M     |_512B_|_512B_|_512B_|_512B_|
- *     PIPE_FIX          |_512B_|_512B_|_512B_|_512B_|
- * 通过一个uint8_t的参数unitFlag来说明unit-flag的使能情况，一共有2种使能的模式：
- *   unitFlag = 2 时，对于写操作（CUBE指令），unit-flag为0时才会直接写，如果是1就阻塞等待
- *                    对于读操作（MTE指令），unit-flag为1时才直接读，如果是0就阻塞等待
- *   unitFlag = 3 时，对于写操作（CUBE指令），unit-flag为0时才会直接写，如果是1就阻塞等待。写完后翻转unit-flag
- *                    对于读操作（MTE指令），unit-flag为1时才直接读，如果是0就阻塞等待。读完后翻转unit-flag
- * unitFlag无论是2还是3，都可以避免CUBE指令和MTE指令的读写竞争，因此用enUnitFlag（bool）统一表示，
- * 只要enUnitFlag = true，就插入一对set_flag/wait_flag，表明不会产生竞争
-*/
-template <typename Payload>
-void CreateUnitFlagSyncEvent(const KernelRecord &record, std::vector<SanEvent> &events,
-    const Payload &payload, bool isWriteMode)
-{
-    PipeType srcPipe = isWriteMode ? PipeType::PIPE_M : PipeType::PIPE_FIX;
-    PipeType dstPipe = isWriteMode ? PipeType::PIPE_FIX : PipeType::PIPE_M;
-    SanEvent setEvent = CreateCrossPipeSyncEvent(SyncType::SET_FLAG, srcPipe, dstPipe, record, payload);
-    SanEvent waitEvent = CreateCrossPipeSyncEvent(SyncType::WAIT_FLAG, srcPipe, dstPipe, record, payload);
-    events.emplace_back(setEvent);
-    events.emplace_back(waitEvent);
-}
-
 static void ParseGatherScatter(const KernelRecord &record, std::vector<SanEvent> &events) {
     const auto &transfer = record.payload.gatherScatterRecord;
     const bool isGather = record.recordType == RecordType::GATHER_OUT_TO_UB_HEADER ||
@@ -1165,8 +1138,12 @@ void FixPipeReadFromL0C(const MovFpRecord &record, std::vector<SanEvent> &events
     SanEvent &event)
 {
     constexpr uint32_t fractalNum = 16U; // 分形为16*16
-    constexpr uint16_t c0Size = 64U;
+    // Fixpipe 的 srcStride 以 16 个源元素为单位。此处 L0C 源为 float 或 int32_t，均为 64 B 一组
+    constexpr uint16_t c0Size = fractalNum * sizeof(uint32_t);
     auto& memInfo = event.eventInfo.memInfo;
+    // Channel Split 或 NZ2DN 源步长非 1 时，指令不支持 UnitFlag。
+    const bool disableUnitFlag = record.channelSplit || (record.enNZ2DN && record.srcNzC0Stride != 1U);
+    memInfo.l0cUnitFlag = disableUnitFlag ? 0U : record.unitFlag;
     memInfo.addr = record.src;
     memInfo.memType = MemType::L0C;
     memInfo.opType = AccessType::READ;
@@ -1175,81 +1152,39 @@ void FixPipeReadFromL0C(const MovFpRecord &record, std::vector<SanEvent> &events
     memInfo.repeatStride = record.srcStride;
     memInfo.blockNum = record.mSize;
     AlignChecker::Instance().CheckAlign(event, 64U);
-    // 950/910b: Normal/Int8/Int4/F32
-    if (!record.enNZ2ND && !record.enNZ2DN) {
+    // 普通搬运启用 UnitFlag 时也要单独解析不足 16 列的尾部，避免把未读字节计入访存冲突。
+    const bool transform = record.enNZ2ND || record.enNZ2DN;
+    if (!transform && (memInfo.l0cUnitFlag == 0U || record.nSize % fractalNum == 0U)) {
         memInfo.repeatTimes = (record.nSize + fractalNum - 1) / fractalNum; // N维列数，向上取整
         events.emplace_back(event);
+        memInfo.l0cUnitFlag = 0U;
         return;
     }
 
-    // NZ2ND/NZ2DN: 整除部分
+    // 每组完整的 16 列按 C0_Size 解析。
     uint16_t fullColumn = record.nSize / fractalNum;
     memInfo.repeatTimes = fullColumn;
     memInfo.blockStride = record.enNZ2DN ? record.srcNzC0Stride : 1U;
-    uint16_t ndStrideSize = record.isC310 ? 64U : 1024U;
-    for (uint16_t nd = 0; nd < record.ndNum; ++nd) {
-        memInfo.addr = record.src + record.srcNdStride * nd * ndStrideSize;
+    const uint16_t matrices = transform ? record.ndNum : 1U;
+    // A5 的 srcNzMatrixStride 以 C0_Size 为单位，A2/A3 的 srcNdStride 以 16 个 C0_Size 为单位
+    const uint64_t ndStrideSize = record.isC310 ? c0Size : fractalNum * c0Size;
+    for (uint16_t nd = 0; fullColumn != 0 && nd < matrices; ++nd) {
+        memInfo.addr = record.src + ndStrideSize * record.srcNdStride * nd;
         events.emplace_back(event);
     }
-    // NZ2ND/NZ2DN: 余数部分
+    // 尾部按每行实际剩余的元素数解析。
     if (record.nSize % fractalNum != 0) {
         memInfo.blockSize = FormatConverter::GetDataSizeByType(DataType::DATA_B32);
         memInfo.blockStride = 1U;
         memInfo.blockNum = record.nSize % fractalNum;
         memInfo.repeatTimes = record.mSize;
         memInfo.repeatStride = record.enNZ2DN ? record.srcNzC0Stride * fractalNum : fractalNum;
-        for (uint16_t nd = 0; nd < record.ndNum; ++nd) {
-            memInfo.addr = record.src + record.srcNdStride * nd * ndStrideSize +
-                record.srcStride * fullColumn * c0Size;
+        for (uint16_t nd = 0; nd < matrices; ++nd) {
+            memInfo.addr = record.src + ndStrideSize * record.srcNdStride * nd + record.srcStride * fullColumn * c0Size;
             events.emplace_back(event);
         }
     }
-}
-
-void FixPipeReadFromL0CA5(const MovFpRecord &record, std::vector<SanEvent> &events,
-    SanEvent &event)
-{
-    // 默认是normal模式
-    constexpr uint32_t fractalNum = 16U; // 分形为16*16
-    constexpr uint16_t c0Size = 32U;
-    auto& memInfo = event.eventInfo.memInfo;
-    memInfo.addr = record.src;
-    memInfo.memType = MemType::L0C;
-    memInfo.opType = AccessType::READ;
-    memInfo.blockSize = c0Size;
-    memInfo.blockStride = 1U;
-    memInfo.repeatStride = record.srcStride; // loop1_src_stride
-    memInfo.blockNum = record.mSize;
-    AlignChecker::Instance().CheckAlign(event, 64U); // f32 s32
-    // 950/910b: Normal/Int8/Int4/F32
-    if (!record.enNZ2ND && !record.enNZ2DN) {
-        memInfo.repeatTimes = (record.nSize + fractalNum - 1) / fractalNum; // N维列数，向上取整
-        events.emplace_back(event);
-        return;
-    }
-
-    // NZ2ND/NZ2DN: 整除部分
-    uint16_t fullColumn = record.nSize / fractalNum;
-    memInfo.repeatTimes = fullColumn;
-    memInfo.blockStride = record.enNZ2DN ? record.srcNzC0Stride : 1U;
-    uint16_t ndStrideSize = 32U;
-    for (uint16_t nd = 0; nd < record.ndNum; ++nd) {
-        memInfo.addr = record.src + record.srcNdStride * nd * ndStrideSize; // Loop3 src stride
-        events.emplace_back(event);
-    }
-    // NZ2ND/NZ2DN: 余数部分
-    if (record.nSize % fractalNum != 0) {
-        memInfo.blockSize = FormatConverter::GetDataSizeByType(DataType::DATA_B32); // 根据元素-即数据类型确定
-        memInfo.blockStride = 1U;
-        memInfo.blockNum = record.nSize % fractalNum;
-        memInfo.repeatTimes = record.mSize;
-        memInfo.repeatStride = record.enNZ2DN ? record.srcNzC0Stride * fractalNum : fractalNum;
-        for (uint16_t nd = 0; nd < record.ndNum; ++nd) {
-            memInfo.addr = record.src + record.srcNdStride * nd * ndStrideSize +
-                record.srcStride * fullColumn * c0Size;
-            events.emplace_back(event);
-        }
-    }
+    memInfo.l0cUnitFlag = 0U;
 }
 
 // dualDstMode: 0=single, 1=dual split M, 2=dual split N
@@ -1330,7 +1265,8 @@ void FixPipeWriteToOut(const MovFpRecord &record, std::vector<SanEvent> &events,
     memInfo.opType = AccessType::WRITE;
     memInfo.blockStride = 1U;
     memInfo.addr = record.dst;
-    AlignChecker::Instance().CheckAlign(event, 1U);
+    // GM 的 NZ/DN 目的地址按 32 B 对齐，只有 NZ2ND 输出的 ND 地址允许 1 B 对齐。
+    AlignChecker::Instance().CheckAlign(event, record.enNZ2ND ? 1U : 32U);
     memInfo.blockSize = record.quantPreBits == 4 ? 1U : (record.quantPreBits / BITS_EACH_BYTE); // 4bits时2个合并为1个
     if (record.enNZ2ND || record.enNZ2DN) {
         uint16_t blockNum = record.enNZ2DN ? record.mSize : record.nSize;
@@ -1441,11 +1377,6 @@ static void ParseRecordMovFp(const KernelRecord &record, std::vector<SanEvent> &
 
     FixPipeReadFromL0C(movFpRecord, events, event);
     FixPipeWriteToOut(movFpRecord, events, event);
-
-    // 指令使能enUnitFlag，需要插入set_flag/wait_flag模拟同步行为
-    if (movFpRecord.enUnitFlag) {
-        CreateUnitFlagSyncEvent(record, events, movFpRecord, false);
-    }
 }
 
 static void ParseRecordFixL0CToL1(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -1463,17 +1394,8 @@ static void ParseRecordFixL0CToL1(const KernelRecord &record, std::vector<SanEve
     event.eventInfo.memInfo.maskMode = MaskMode::MASK_NORM;
     event.eventInfo.memInfo.dataBits = BITS_EACH_BYTE;
 
-    if (movFpRecord.isC310) {
-        FixPipeReadFromL0CA5(movFpRecord, events, event);
-    } else {
-        FixPipeReadFromL0C(movFpRecord, events, event);
-    }
+    FixPipeReadFromL0C(movFpRecord, events, event);
     FixPipeWriteToL1OrUB(movFpRecord, events, event, MemType::L1);
-
-    // 指令使能enUnitFlag，需要插入set_flag/wait_flag模拟同步行为
-    if (movFpRecord.enUnitFlag) {
-        CreateUnitFlagSyncEvent(record, events, movFpRecord, false);
-    }
 }
 
 static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -1491,9 +1413,8 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
     event.eventInfo.memInfo.maskMode = MaskMode::MASK_NORM;
     event.eventInfo.memInfo.dataBits = BITS_EACH_BYTE;
 
-    FixPipeReadFromL0CA5(movFpRecord, events, event);
-    const uint8_t vecSub = GetVecSubBlockDim(
-        static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
+    FixPipeReadFromL0C(movFpRecord, events, event);
+    const uint8_t vecSub = GetVecSubBlockDim(static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
     if (vecSub > 1U && (movFpRecord.dualDstMode == 1 || movFpRecord.dualDstMode == 2)) {
         auto event0 = event;
         size_t before = events.size();
@@ -1527,11 +1448,6 @@ static void ParseRecordFixL0CToUB(const KernelRecord &record, std::vector<SanEve
             events[i].eventInfo.memInfo.dstBlockType = BlockType::AIVEC;
             events[i].eventInfo.memInfo.hasDstCoreId = true;
         }
-    }
-
-    // 指令使能enUnitFlag，需要插入set_flag/wait_flag模拟同步行为
-    if (movFpRecord.enUnitFlag) {
-        CreateUnitFlagSyncEvent(record, events, movFpRecord, false);
     }
 }
 
@@ -3176,13 +3092,9 @@ static void ParseMatrixMulOpRecord(const KernelRecord &record, std::vector<SanEv
     memInfo.addr = matrixMulOpRecord.dst;
     memInfo.blockNum = matrixMulOpRecord.dstBlockNum;
     memInfo.blockSize = matrixMulOpRecord.dstBlockSize;
+    memInfo.l0cUnitFlag = matrixMulOpRecord.unitFlag;
     AlignChecker::Instance().CheckAlign(event, matrixMulOpRecord.dstAlignSize);
     events.emplace_back(event);
-
-    // 指令使能enUnitFlag，需要插入set_flag/wait_flag模拟同步行为
-    if (record.payload.matrixMulOpRecord.enUnitFlag) {
-        CreateUnitFlagSyncEvent(record, events, record.payload.matrixMulOpRecord, true);
-    }
 }
 
 static void ParseMmadA5Record(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -3224,15 +3136,11 @@ static void ParseMmadA5Record(const KernelRecord &record, std::vector<SanEvent> 
     memInfo.memType = MemType::L0C;
     memInfo.addr = mmadA5Record.dst;
     memInfo.blockNum = mmadA5Record.dstBlockNum;
+    memInfo.l0cUnitFlag = mmadA5Record.unitFlag;
     constexpr uint16_t DST_BLOCK_SIZE = 1024; // 固定1024大小/对齐，m * n * sizeof(dstDType) = 16 * 16 * 4
     memInfo.blockSize = DST_BLOCK_SIZE;
     AlignChecker::Instance().CheckAlign(event, DST_BLOCK_SIZE);
     events.emplace_back(event);
-
-    // 指令使能enUnitFlag，需要插入set_flag/wait_flag模拟同步行为
-    if (mmadA5Record.enUnitFlag) {
-        CreateUnitFlagSyncEvent(record, events, mmadA5Record, true);
-    }
 }
 
 static void ParseRecordSetFlag(const KernelRecord &record, std::vector<SanEvent> &events)
@@ -4029,8 +3937,8 @@ static void AddMemEventForMovL1Ub(std::vector<SanEvent> &events, const KernelRec
     memInfo.repeatStride = movL1UbRecord.lenBurst + movL1UbRecord.dstGap;
     // 只有 L1_TO_UB（AIC->AIV）的方向才存在dst的subBlock
     if (recordMemType == RecordType::MOV_L1_TO_UB && record.blockType == BlockType::AICUBE) {
-        const uint8_t vecSub = GetVecSubBlockDim(
-            static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
+        const uint8_t vecSub =
+            GetVecSubBlockDim(static_cast<DeviceType>(RuntimeContext::Instance().deviceSummary_.device));
         memInfo.dstCoreId = vecSub == 1U ? event.loc.coreId : (event.loc.coreId * vecSub + movL1UbRecord.ubDestId);
         memInfo.dstBlockType = BlockType::AIVEC;
         memInfo.hasDstCoreId = true;

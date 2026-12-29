@@ -24,9 +24,10 @@ void PipelineReplayer::Init(KernelType kernelType, DeviceType deviceType, uint32
     kernelType_ = kernelType;
     deviceType_ = deviceType;
     blockDim_ = blockDim;
-    uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType)
-        ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
+    uint32_t totalBlockNum =
+        NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : blockDim;
     eventContainer_.Init(totalBlockNum);
+    unitFlag_ = L0cUnitFlag(deviceType, false);
     compactMemoryRuns_ = compactMemoryRuns;
     lastWasMemoryRun_.assign(compactMemoryRuns ? totalBlockNum : 0U, 0U);
     // 跨 kernel 复用需要清空，否则上一 kernel 未配对的 SET_FLAG 会满足本 kernel 的 WAIT_FLAG，造成同步问题漏报。
@@ -53,7 +54,13 @@ void PipelineReplayer::Do(const SanEvent& event)
         if (compactMemoryRuns_ && blockIndex < lastWasMemoryRun_.size()) {
             // 连续内存段按 block 独立维护，其他 block 的交错事件不截断本 block 的内存段。
             auto &lastWasMemory = lastWasMemoryRun_[blockIndex];
-            if (isMemory) {
+            if (unitFlag_.QueueReset(event, eventContainer_, blockIndex)) {
+                lastWasMemory = 0U;
+                return;
+            }
+            if (isMemory && !L0cUnitFlag::IsAccess(event) &&
+                !(event.type == EventType::DYNAMIC_MEM_EVENT &&
+                    event.eventInfo.dynamicOpInfo.memType == MemType::L0C)) {
                 if (lastWasMemory) {
                     return;
                 }
@@ -106,15 +113,20 @@ ReturnType PipelineReplayer::ProcessEvent(const SanEvent &event) {
     // 同步事件迁移到 event.pipe 对应的队列，让各 PIPE 并发推进（对齐 racecheck 的 RaceAlgImpl）。
     // 否则全部事件卡在 PIPE_S 单队列串行，"wait 排在其 set 之前"（多流水并行的正常形态：
     // set 挂生产者 PIPE、wait 挂目的 PIPE）的场景下该 set 永远消费不到，导致误报卡死。
-    // 内存事件不迁移：它们本就不阻塞流水，留在 PIPE_S 队列按记录顺序（= 程序顺序）回放即可；
-    // 若一并迁移，跨 PIPE 的"先写后读"会被各队列轮转调度打乱，使 initcheck 误报未初始化读。
+    // synccheck 保留的 UnitFlag 访存可能阻塞，须进入目标流水。
+    // initcheck 按记录顺序在 PIPE_S 回放访存，避免跨流水轮转打乱先写后读。
     const bool isMemEvent = (event.type == EventType::MEM_EVENT || event.type == EventType::DYNAMIC_MEM_EVENT);
     const PipeType curPipe = eventContainer_.GetPipeIndex();
-    if (!isMemEvent && curPipe != event.pipe &&
+    if ((!isMemEvent || compactMemoryRuns_) && curPipe != event.pipe &&
         static_cast<uint32_t>(event.pipe) < static_cast<uint32_t>(PipeType::SIZE)) {
         const uint32_t blockIndex = GetEventBlockIndex(event, kernelType_, deviceType_);
         eventContainer_.Push(event, event.pipe, blockIndex);
         return ReturnType::PROCESS_OK;
+    }
+
+    // 把访存交给目标流水回放
+    if (compactMemoryRuns_ && (isMemEvent || event.type == EventType::REGISTER_EVENT)) {
+        return unitFlag_.Replay(event);
     }
 
     switch (event.type) {

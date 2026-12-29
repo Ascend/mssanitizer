@@ -41,7 +41,7 @@ MovFpRecord CreateRandomMovFpRecord()
     record.srcNdStride = 0;
     record.srcNzC0Stride = 0;
     record.quantPreBits = 32; // f32/s32都是32bits
-    record.enUnitFlag = false;
+    record.unitFlag = 0U;
     record.int8ChannelMerge = false;
     record.int4ChannelMerge = false;
     record.channelSplit = false;
@@ -64,8 +64,8 @@ void ExtractConfigFromMovFpRecord(const MovFpRecord &record, uint64_t &xm, uint6
 
     xm = (((record.nSize & mask12Bit) << nSizeShift) | ((record.mSize & mask16Bit) << mSizeShift) |
           ((record.dstStride & mask32Bit) << dstStrideShift));
-    xt = (((record.srcStride & mask16Bit) << 0) | ((record.enUnitFlag & 0x3) << dstStrideShift) |
-          ((record.channelSplit & 0x1) << channelSplitShift) | ((record.enNZ2ND & 0x1) << enNZ2NDShift));
+    xt = (((record.srcStride & mask16Bit) << 0) | ((record.unitFlag & 0x3) << dstStrideShift) |
+        ((record.channelSplit & 0x1) << channelSplitShift) | ((record.enNZ2ND & 0x1) << enNZ2NDShift));
 }
 
 TEST(MovFpInstructions, mov_fp_expect_get_correct_records)
@@ -85,30 +85,27 @@ TEST(MovFpInstructions, mov_fp_expect_get_correct_records)
                                             reinterpret_cast<__cc__ float *>(record.src), xm, xt);
     // #608 -> /* #601 */
     __sanitizer_report_copy_matrix_cc_to_gm(memInfo.data(), record.location.fileNo, record.location.lineNo,
-                                            record.location.pc, reinterpret_cast<__gm__ half *>(record.dst),
-                                            reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize,
-                                            record.mSize, record.dstStride, record.srcStride, record.enUnitFlag,
-                                            quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND);
+        record.location.pc, reinterpret_cast<__gm__ half *>(record.dst), reinterpret_cast<__cc__ float *>(record.src),
+        sid, record.nSize, record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+        record.channelSplit, record.enNZ2ND);
     // #651, FIX_L0C_TO_OUT.s32
     __sanitizer_report_copy_matrix_cc_to_gm(memInfo.data(), record.location.fileNo, record.location.lineNo,
                                             record.location.pc, reinterpret_cast<__gm__ int32_t *>(record.dst),
                                             reinterpret_cast<__cc__ int32_t *>(record.src), xm, xt);
     // #702 -> /* #651 */
     __sanitizer_report_copy_matrix_cc_to_gm(memInfo.data(), record.location.fileNo, record.location.lineNo,
-                                            record.location.pc, reinterpret_cast<__gm__ int32_t *>(record.dst),
-                                            reinterpret_cast<__cc__ int32_t *>(record.src), sid, record.nSize,
-                                            record.mSize, record.dstStride, record.srcStride, record.enUnitFlag,
-                                            quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND);
+        record.location.pc, reinterpret_cast<__gm__ int32_t *>(record.dst),
+        reinterpret_cast<__cc__ int32_t *>(record.src), sid, record.nSize, record.mSize, record.dstStride,
+        record.srcStride, record.unitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND);
     // #703, FIX_L0C_TO_OUT.f32
     __sanitizer_report_copy_matrix_cc_to_gm_b4(memInfo.data(), record.location.fileNo, record.location.lineNo,
                                                record.location.pc, reinterpret_cast<__gm__ void *>(record.dst),
                                                reinterpret_cast<__cc__ float *>(record.src), xm, xt);
     // #704 -> /* #703 */
     __sanitizer_report_copy_matrix_cc_to_gm_b4(memInfo.data(), record.location.fileNo, record.location.lineNo,
-                                               record.location.pc, reinterpret_cast<__gm__ void *>(record.dst),
-                                               reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize,
-                                               record.mSize, record.dstStride, record.srcStride, record.enUnitFlag,
-                                               quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND);
+        record.location.pc, reinterpret_cast<__gm__ void *>(record.dst), reinterpret_cast<__cc__ float *>(record.src),
+        sid, record.nSize, record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+        record.channelSplit, record.enNZ2ND);
 
     uint8_t *ptr = memInfo.data() + sizeof(RecordGlobalHead) + sizeof(RecordBlockHead);
     ASSERT_TRUE(CheckRecordEqual<RecordType::MOV_FP>(ptr, record));
@@ -139,7 +136,13 @@ TEST(MovFpInstructions, mov_fp_remaining_overloads_expect_record)
         EXPECT_EQ(*reinterpret_cast<RecordType *>(ptr), RecordType::MOV_FP);
     };
     auto s = [&](auto *d, auto *src) { call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_gm(m, loc.fileNo, loc.lineNo, loc.pc, d, src, xm, xt); }); };
-    auto f = [&](auto *d, auto *src) { call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_gm(m, loc.fileNo, loc.lineNo, loc.pc, d, src, sid, record.nSize, record.mSize, record.dstStride, record.srcStride, record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND); }); };
+    auto f = [&](auto *d, auto *src) {
+        call([&](uint8_t *m) {
+            __sanitizer_report_copy_matrix_cc_to_gm(m, loc.fileNo, loc.lineNo, loc.pc, d, src, sid, record.nSize,
+                record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+                record.channelSplit, record.enNZ2ND);
+        });
+    };
     auto *sf = reinterpret_cast<__cc__ float *>(record.src);
     auto *si = reinterpret_cast<__cc__ int32_t *>(record.src);
     s(reinterpret_cast<__gm__ float *>(record.dst), sf); f(reinterpret_cast<__gm__ float *>(record.dst), sf);
@@ -151,7 +154,13 @@ TEST(MovFpInstructions, mov_fp_remaining_overloads_expect_record)
     s(reinterpret_cast<__gm__ int8_t *>(record.dst), si); f(reinterpret_cast<__gm__ int8_t *>(record.dst), si);
     s(reinterpret_cast<__gm__ uint8_t *>(record.dst), si); f(reinterpret_cast<__gm__ uint8_t *>(record.dst), si);
     auto b4 = [&](auto *d) { call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_gm_b4(m, loc.fileNo, loc.lineNo, loc.pc, d, si, xm, xt); }); };
-    auto b4f = [&](auto *d) { call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_gm_b4(m, loc.fileNo, loc.lineNo, loc.pc, d, si, sid, record.nSize, record.mSize, record.dstStride, record.srcStride, record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND); }); };
+    auto b4f = [&](auto *d) {
+        call([&](uint8_t *m) {
+            __sanitizer_report_copy_matrix_cc_to_gm_b4(m, loc.fileNo, loc.lineNo, loc.pc, d, si, sid, record.nSize,
+                record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+                record.channelSplit, record.enNZ2ND);
+        });
+    };
     auto *dv = reinterpret_cast<__gm__ void *>(record.dst);
     b4(dv); b4f(dv);
 }
@@ -189,11 +198,9 @@ TEST(MovFpInstructions, fix_l0c_to_l1_cbuf_expect_fix_record_on_l1)
     // 12 参数形式
     std::vector<uint8_t> memInfoFull = CreateMemInfo();
     __sanitizer_report_copy_matrix_cc_to_cbuf(memInfoFull.data(), loc.fileNo, loc.lineNo, loc.pc,
-                                              reinterpret_cast<__cbuf__ half *>(record.dst),
-                                              reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize,
-                                              record.mSize, record.dstStride, record.srcStride,
-                                              record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit,
-                                              record.enNZ2ND);
+        reinterpret_cast<__cbuf__ half *>(record.dst), reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize,
+        record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE, record.channelSplit,
+        record.enNZ2ND);
     check(memInfoFull.data());
 }
 
@@ -223,23 +230,29 @@ TEST(MovFpInstructions, fix_l0c_to_l1_cbuf_overloads_expect_record)
     call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf(
         m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ int32_t *>(record.dst),
         reinterpret_cast<__cc__ int32_t *>(record.src), xm, xt); });
-    call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf(
-        m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ int32_t *>(record.dst),
-        reinterpret_cast<__cc__ int32_t *>(record.src), sid, record.nSize, record.mSize, record.dstStride,
-        record.srcStride, record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND); });
+    call([&](uint8_t *m) {
+        __sanitizer_report_copy_matrix_cc_to_cbuf(m, loc.fileNo, loc.lineNo, loc.pc,
+            reinterpret_cast<__cbuf__ int32_t *>(record.dst), reinterpret_cast<__cc__ int32_t *>(record.src), sid,
+            record.nSize, record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+            record.channelSplit, record.enNZ2ND);
+    });
     call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf_b4(
         m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ void *>(record.dst),
         reinterpret_cast<__cc__ float *>(record.src), xm, xt); });
-    call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf_b4(
-        m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ void *>(record.dst),
-        reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize, record.mSize, record.dstStride,
-        record.srcStride, record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND); });
+    call([&](uint8_t *m) {
+        __sanitizer_report_copy_matrix_cc_to_cbuf_b4(m, loc.fileNo, loc.lineNo, loc.pc,
+            reinterpret_cast<__cbuf__ void *>(record.dst), reinterpret_cast<__cc__ float *>(record.src), sid,
+            record.nSize, record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+            record.channelSplit, record.enNZ2ND);
+    });
     call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf_s4(
         m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ void *>(record.dst),
         reinterpret_cast<__cc__ float *>(record.src), xm, xt); });
-    call([&](uint8_t *m) { __sanitizer_report_copy_matrix_cc_to_cbuf_s4(
-        m, loc.fileNo, loc.lineNo, loc.pc, reinterpret_cast<__cbuf__ void *>(record.dst),
-        reinterpret_cast<__cc__ float *>(record.src), sid, record.nSize, record.mSize, record.dstStride,
-        record.srcStride, record.enUnitFlag, quantPRE, reLUPRE, record.channelSplit, record.enNZ2ND); });
+    call([&](uint8_t *m) {
+        __sanitizer_report_copy_matrix_cc_to_cbuf_s4(m, loc.fileNo, loc.lineNo, loc.pc,
+            reinterpret_cast<__cbuf__ void *>(record.dst), reinterpret_cast<__cc__ float *>(record.src), sid,
+            record.nSize, record.mSize, record.dstStride, record.srcStride, record.unitFlag, quantPRE, reLUPRE,
+            record.channelSplit, record.enNZ2ND);
+    });
 }
 }

@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <functional>
 #include "race_alg_base.h"
+#include "core/framework/l0c_unit_flag.h"
 
 namespace Sanitizer {
 
@@ -60,10 +61,11 @@ private:
     // Scalar流水之间的同步由硬件自动保证，调用PipeBarrier<PIPE_S>()会引发硬件错误，因此PIPE_S除外
     static constexpr uint8_t MAX_PIPE_NUM_FOR_BARRIER = static_cast<uint8_t>(PipeType::SIZE) - 1;
     // 记录每条流水线上出现pipe_barrier指令的个数，除了PIPE_S
-    std::array<uint32_t, MAX_PIPE_NUM_FOR_BARRIER> pipeBarrierNo_;
+    std::array<uint32_t, MAX_PIPE_NUM_FOR_BARRIER> pipeBarrierNo_{};
     // 对每条流水的serialNo单独排序，用于检测同一流水上的两条指令是否相邻
     // 2维数组，外层是pipe，里层是{最新的serialNo, 累加的pipeSerialNo}
-    std::array<std::array<uint64_t, 2>, MAX_PIPE_NUM_FOR_BARRIER> pipeSerialNo_;
+    std::array<std::array<uint64_t, 2>, MAX_PIPE_NUM_FOR_BARRIER> pipeSerialNo_{};
+    L0cUnitFlag unitFlag_;
     std::size_t queuedMemEventCount_ = 0U;
 };
 

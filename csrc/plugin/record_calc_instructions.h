@@ -907,12 +907,11 @@ AICORE_FUNC_HEAD void RecordVscatterOpConfFunc(EXTRA_PARAMS_DEC, __ubuf__ dstT *
 }
 
 template <RecordType recordType>
-AICORE_FUNC_HEAD void RecordMatrixMulOpFunc(EXTRA_PARAMS_DEC,
-    __ubuf__ void *dst, __ubuf__ void *src0, __ubuf__ void *src1, uint16_t m, uint16_t k, uint16_t n,
-    uint16_t src0repeat, uint16_t src0RepeatStride, uint16_t dstBlockNum, uint16_t src0BlockNum, uint16_t src1BlockNum,
-    uint16_t dstBlockSize, uint16_t src0BlockSize, uint16_t src1BlockSize, bool cmatrixSource, bool cmatrixInitVal,
-    uint16_t dstAlignSize, uint16_t src0AlignSize, uint16_t src1AlignSize, bool enUnitFlag)
-{
+AICORE_FUNC_HEAD void RecordMatrixMulOpFunc(EXTRA_PARAMS_DEC, __ubuf__ void *dst, __ubuf__ void *src0,
+    __ubuf__ void *src1, uint16_t m, uint16_t k, uint16_t n, uint16_t src0repeat, uint16_t src0RepeatStride,
+    uint16_t dstBlockNum, uint16_t src0BlockNum, uint16_t src1BlockNum, uint16_t dstBlockSize, uint16_t src0BlockSize,
+    uint16_t src1BlockSize, bool cmatrixSource, bool cmatrixInitVal, uint16_t dstAlignSize, uint16_t src0AlignSize,
+    uint16_t src1AlignSize, uint8_t unitFlag) {
     if (InvalidMemInfo(memInfo)) {
         return;
     }
@@ -939,7 +938,7 @@ AICORE_FUNC_HEAD void RecordMatrixMulOpFunc(EXTRA_PARAMS_DEC,
     record.dstAlignSize = dstAlignSize;
     record.src0AlignSize = src0AlignSize;
     record.src1AlignSize = src1AlignSize;
-    record.enUnitFlag = enUnitFlag;
+    record.unitFlag = unitFlag;
     Recorder recorder(memInfo, blockIdx);
     recorder.DumpRecord<recordType>(record);
 }
@@ -1020,13 +1019,13 @@ AICORE_FUNC_HEAD void RecordMatrixOpFunc(EXTRA_PARAMS_DEC, __cc__ void *dst,
     auto dstAddr = uint64_t{};
     // cmatrixSource仅影响Matrix C inint value的来源。dst地址对应xd[0:31]
     dstAddr = reinterpret_cast<uint64_t>(dst) & 0xFFFFFFFF;
-    bool enUnitFlag = (unitFlag > 1);  // Mode2/Mode3表示使能unit-flag机制
+    unitFlag = unitFlag >= UNIT_FLAG_WAIT ? unitFlag : 0U;
 
     RecordMatrixMulOpFunc<RecordType::MATRIX_MUL_OP>(EXTRA_PARAMS, reinterpret_cast<__ubuf__ void *>(dstAddr),
         reinterpret_cast<__ubuf__ void *>(addrSrc0), reinterpret_cast<__ubuf__ void *>(addrSrc1), m, k, n, mA,
         src0RepeatStride, mA * nB, kA, kB * nB, FRACTAL_SIZE16 * FRACTAL_SIZE16 * dataBitsDst / 8,
-        k0 * FRACTAL_SIZE16 * dataBitsSrc0 / 8, k1 * n0 * dataBitsSrc1 / 8, cmatrixSource, cmatrixInitVal,
-        dstAlignSize, src0AlignSize, src1AlignSize, enUnitFlag);
+        k0 * FRACTAL_SIZE16 * dataBitsSrc0 / 8, k1 * n0 * dataBitsSrc1 / 8, cmatrixSource, cmatrixInitVal, dstAlignSize,
+        src0AlignSize, src1AlignSize, unitFlag);
 }
 
 AICORE_FUNC_HEAD void RecordMatrixOpConfigFunc(EXTRA_PARAMS_DEC,
@@ -1065,7 +1064,8 @@ AICORE_FUNC_HEAD void RecordMmadA5(EXTRA_PARAMS_DEC, __cc__ void *dst, __ca__ vo
     record.m = GetUintFromConf<11, 0>(config);
     record.k = GetUintFromConf<23, 12>(config);
     record.n = GetUintFromConf<35, 24>(config);
-    record.enUnitFlag = GetUintFromConf<56, 55>(config) > 1; // 2&3 means enable unit-flag
+    const uint8_t unitFlag = GetUintFromConf<56, 55>(config);
+    record.unitFlag = unitFlag >= UNIT_FLAG_WAIT ? unitFlag : 0U;
 
     bool enGEMV = GetUintFromConf<61, 61>(config) == 0;
     uint16_t k0A = 256 / GetDataBits(src0Dtype);
@@ -1108,7 +1108,8 @@ AICORE_FUNC_HEAD void RecordMmadMxA6(EXTRA_PARAMS_DEC, __cc__ void *dst, __ca__ 
     record.m = GetUintFromConf<11, 0>(config);
     record.k = GetUintFromConf<23, 12>(config);
     record.n = GetUintFromConf<35, 24>(config);
-    record.enUnitFlag = GetUintFromConf<56, 55>(config) > 1; // 2&3 means enable unit-flag
+    const uint8_t unitFlag = GetUintFromConf<56, 55>(config);
+    record.unitFlag = unitFlag >= UNIT_FLAG_WAIT ? unitFlag : 0U;
 
     bool enGEMV = GetUintFromConf<61, 61>(config) == 0;
     uint16_t k0A = 256 / GetDataBits(src0Dtype);

@@ -27,7 +27,9 @@ namespace Sanitizer {
 template <RecordType recordType>
 AICORE_FUNC_HEAD void DumpRegisterSetRecord(EXTRA_PARAMS_DEC, RegisterSetRecord &record)
 {
-    if (!DoRegisterCheck(memInfo)) {
+    const bool resetUnitFlag = recordType == RecordType::SET_FPC &&
+        (record.regPayLoad.regVal & FPC_UNIT_FLAG_RESET) != 0 && (DoRaceCheck(memInfo) || DoSyncCheck(memInfo));
+    if (!resetUnitFlag && !DoRegisterCheck(memInfo)) {
         return;
     }
 

@@ -55,6 +55,12 @@ static const char *SyncTypeToStr(SyncType t) {
 static void FillStuckInstructName(ErrorEvent &errEvent, const SanEvent &event) {
     const char *name;
     switch (event.type) {
+    case EventType::MEM_EVENT:
+        name = event.pipe == PipeType::PIPE_M ? "UNIT_FLAG_M_WAIT_0" : "UNIT_FLAG_FIX_WAIT_1";
+        break;
+    case EventType::REGISTER_EVENT:
+        name = "UNIT_FLAG_RESET";
+        break;
     case EventType::SYNC_EVENT:
         name = SyncTypeToStr(event.eventInfo.syncInfo.opType);
         break;

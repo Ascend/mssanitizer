@@ -22,6 +22,7 @@
 #include "core/framework/config_manager.h"
 #include "core/framework/platform_config.h"
 #include "core/framework/runtime_context.h"
+#include "core/framework/record_format.h"
 #include "core/framework/utility/log.h"
 #include "alg_framework/race_alg_factory.h"
 #include "core/framework/format_converter.h"
@@ -266,6 +267,29 @@ void RaceSanitizer::DoImpl(const SanitizerRecord &record, EventRange events) {
     // 等所有 alg 的 stage-2（PipeLine 模拟 + RunAlgorithm）跑完，再取结果
     for (auto &it : raceAlgs_) {
         if (it) { it->WaitFinished(); }
+    }
+
+    // 同一阻塞可能被多个算法观察到。所有回放结束后，每个 kernel 只提示一次。
+    if (msgFunc_ && record.version == RecordVersion::KERNEL_RECORD &&
+        record.payload.kernelRecord.recordType == RecordType::KERNEL_FINISH) {
+        for (const auto &alg : raceAlgs_) {
+            const auto *queue = alg->GetStuckQueue();
+            if (queue == nullptr) {
+                continue;
+            }
+            const auto &event = queue->Front();
+            const auto core = event.loc.coreId;
+            const auto pipe = event.pipe;
+            const auto serial = event.serialNo;
+            const auto remaining = queue->Size();
+            msgFunc_(LogLv::WARN, [core, pipe, serial, remaining] {
+                std::stringstream ss;
+                ss << "Racecheck results may be incomplete. Replay stalled on core " << core << ", " << pipe
+                   << ", serialNo " << serial << ". Remaining events in this queue: " << remaining << std::endl;
+                return DetectionInfo{ToolType::RACECHECK, ss.str()};
+            });
+            break;
+        }
     }
 
     // 显示竞争结果

@@ -22,6 +22,7 @@
 #include <map>
 
 #include "race_alg_base.h"
+#include "core/framework/l0c_unit_flag.h"
 #include "core/framework/platform_config.h"
 #include "core/framework/sync_event_data_base.h"
 #include "core/framework/barrier_database.hpp"
@@ -43,7 +44,7 @@ public:
     uint32_t GetRaceCount() const;
 private:
     // 事件处理函数，根据不同的事件，处理结果定义为正常处理或阻塞。
-    ReturnType ProcessEvent(const SanEvent& event);
+    ReturnType ProcessEvent(const SanEvent &event);
     ReturnType ProcessMemEvent(const SanEvent& event);
     ReturnType ProcessSyncEvent(const SanEvent& event);
     ReturnType ProcessTimeEvent(const SanEvent& event);
@@ -53,8 +54,10 @@ private:
     ReturnType ProcessMstxCrossCoreBarrier(const SanEvent& event);
     ReturnType ProcessMstxCrossNpuBarrier(const SanEvent& event);
     ReturnType ProcessDynamicMemEvent(const SanEvent& event);
-    // 跨核只检测 GM（Ascend95/Ascend96 上额外放行 UB）；其余（UB/L1/L0…）为 core-private 访问，
-    // 跨核不可能竞争，可在 stage-1 直接过滤 / stage-2 直接丢弃
+    void MergeCompleted(uint32_t pipe);
+    void CaptureWaited(uint32_t pipe);
+    static bool IsWaitEvent(const SanEvent &event);
+    // 跨核比较 GM 地址，Ascend95/Ascend96 还比较 UB 地址。L0C 仅用于传递同步依赖。
     inline bool NeedCrossCoreMemCheck(MemType memType) const
     {
         return memType == MemType::GM ||
@@ -65,6 +68,8 @@ private:
     using CrossCoreBarrierWorker = uint32_t;
     using CrossCoreBarrierDatabase = BarrierDatabase<CrossNpuBarrierConf, CrossCoreBarrierWorker>;
 
+    L0cUnitFlag unitFlag_;
+    std::unordered_map<uint32_t, L0cUnitFlag::PipeDependencies> dependencies_;
     std::vector<SyncEventDataBase> syncDB_;
     CrossCoreBarrierDatabase crossCoreBarrier_;
     // 地址型软同步上报（MstxSignalSet/MstxSignalWait）数据库；本算法实例按 kernel 创建，

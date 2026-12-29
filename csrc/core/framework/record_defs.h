@@ -620,9 +620,9 @@ struct DeviceInfoSummary {
     int32_t deviceId;
 };
 
-constexpr uint32_t C220_UB_SIZE = 192U * 1024U;             // C220(A2/A3) UB 容量 (0x30000)
-constexpr uint32_t C310_UB_SIZE = 256U * 1024U;             // C310(A5) UB 总容量 (0x40000)
-constexpr uint32_t A6_UB_SIZE = 384U * 1024U;               // A6(Ascend960) UB 总容量 (0x60000)
+constexpr uint32_t C220_UB_SIZE = 192U * 1024U; // C220(A2/A3) UB 容量 (0x30000)
+constexpr uint32_t C310_UB_SIZE = 256U * 1024U; // C310(A5) UB 总容量 (0x40000)
+constexpr uint32_t A6_UB_SIZE = 384U * 1024U; // A6(Ascend960) UB 总容量 (0x60000)
 #if defined(__DAV_C220__) || defined(__DAV_C220_VEC__) || defined(__DAV_C220_CUBE__)
 constexpr uint32_t DEVICE_UB_SIZE = C220_UB_SIZE;
 #elif defined(__NPU_ARCH__) && (__NPU_ARCH__ == 9201)
@@ -631,7 +631,7 @@ constexpr uint32_t DEVICE_UB_SIZE = A6_UB_SIZE;
 constexpr uint32_t DEVICE_UB_SIZE = C310_UB_SIZE;
 #endif
 
-constexpr uint32_t UB_TOTAL_SIZE = C310_UB_SIZE;            // A5 UB 总容量
+constexpr uint32_t UB_TOTAL_SIZE = C310_UB_SIZE; // A5 UB 总容量
 constexpr uint32_t UB_DC_MAX_SIZE = 128U * 1024U;           // Data Cache 最大容量
 constexpr uint32_t UB_DC_MIN_SIZE = 32U * 1024U;            // Data Cache 最小容量
 // Data Cache 起点最高为 256KB - 32KB（meta type 7 已含编译器自留的 8KB）；离线与在线必须使用同一上界
@@ -1251,6 +1251,13 @@ struct MovBtRecord {
     MemType srcMemType;
 };
 
+// SetFixPipeConfig：isUnitFlag 为 true 时清零全部 L0C 单元标志位
+// dav_c220、dav_3510 均将该参数写入 FPC[63]
+constexpr uint64_t FPC_UNIT_FLAG_RESET = 1ULL << 63;
+// UnitFlag：模式 2 和 3 都在访问前等待，只有模式 3 在访问完成后翻转标志位。
+constexpr uint8_t UNIT_FLAG_WAIT = 2U;
+constexpr uint8_t UNIT_FLAG_WAIT_AND_FLIP = 3U;
+
 struct MovFpRecord {
     uint64_t dst;
     uint64_t src;
@@ -1266,7 +1273,7 @@ struct MovFpRecord {
     uint16_t srcNdStride;
     uint16_t srcNzC0Stride;
     uint16_t quantPreBits;
-    bool enUnitFlag;
+    uint8_t unitFlag;
     bool int8ChannelMerge;
     bool int4ChannelMerge;
     bool channelSplit;
@@ -1386,29 +1393,18 @@ struct MarixMulOpRecord {
     uint16_t src1AlignSize;
     bool cmatrixSource;
     bool cmatrixInitVal;
-    bool enUnitFlag;
+    uint8_t unitFlag;
 };
 
 struct MmadA5Record {
     bool operator==(const MmadA5Record &record) const
     {
-        return dst == record.dst &&
-            src0 == record.src0 &&
-            src1 == record.src1 &&
-            location == record.location &&
-            m == record.m &&
-            k == record.k &&
-            n == record.n &&
-            dstBlockNum == record.dstBlockNum &&
-            src0BlockNum == record.src0BlockNum &&
-            src1BlockNum == record.src1BlockNum &&
-            src0AlignSize == record.src0AlignSize &&
-            src1AlignSize == record.src1AlignSize &&
-            src0Dtype == record.src0Dtype &&
-            src1Dtype == record.src1Dtype &&
-            cmatrixSource == record.cmatrixSource &&
-            cmatrixInitVal == record.cmatrixInitVal &&
-            enUnitFlag == record.enUnitFlag;
+        return dst == record.dst && src0 == record.src0 && src1 == record.src1 && location == record.location &&
+            m == record.m && k == record.k && n == record.n && dstBlockNum == record.dstBlockNum &&
+            src0BlockNum == record.src0BlockNum && src1BlockNum == record.src1BlockNum &&
+            src0AlignSize == record.src0AlignSize && src1AlignSize == record.src1AlignSize &&
+            src0Dtype == record.src0Dtype && src1Dtype == record.src1Dtype && cmatrixSource == record.cmatrixSource &&
+            cmatrixInitVal == record.cmatrixInitVal && unitFlag == record.unitFlag;
     }
 
     uint64_t dst;
@@ -1427,7 +1423,7 @@ struct MmadA5Record {
     DetailedDataType src1Dtype;
     bool cmatrixSource;
     bool cmatrixInitVal;
-    bool enUnitFlag;
+    uint8_t unitFlag;
 };
 
 struct VecRegPropCoordOpRecord {

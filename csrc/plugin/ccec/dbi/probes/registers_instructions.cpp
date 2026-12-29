@@ -49,7 +49,12 @@ SANITIZER_REPORT(set_ffts_base_addr, uint64_t config)
 
 SANITIZER_REPORT(set_fpc, uint64_t config)
 {
-    (void)config;
+    if ((config & FPC_UNIT_FLAG_RESET) != 0 && !InvalidMemInfo(memInfo) &&
+        (DoRaceCheck(memInfo) || DoSyncCheck(memInfo))) {
+        RegisterSetRecord record{};
+        record.regPayLoad.regVal = config;
+        DumpRegisterSetRecord<RecordType::SET_FPC>(EXTRA_PARAMS, record);
+    }
 }
 
 SANITIZER_REPORT(set_quant_pre, uint64_t config)

@@ -19,7 +19,7 @@
 namespace Sanitizer {
 
 RaceAlgImpl::RaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t blockDim)
-    : RaceAlgBase(kernelType, deviceType, blockDim)
+    : RaceAlgBase(kernelType, deviceType, blockDim), unitFlag_(deviceType)
 {
     uint32_t totalBlockNum = NeedExpandBlockDim(kernelType, deviceType) ? blockDim * GetMixSubBlockDim(deviceType) : 1;
     // 稀疏向量时钟：缺省分量全为 1，无需逐元素初始化
@@ -27,6 +27,7 @@ RaceAlgImpl::RaceAlgImpl(KernelType kernelType, DeviceType deviceType, uint32_t 
     eventContainer_.Init(totalBlockNum);
     crossCoreSyncInfoContainer_.Init(totalBlockNum, kernelType, deviceType);
     memChecker_.Init(kernelType, deviceType, RaceCheckType::SINGLE_BLOCK_CHECK);
+    memChecker_.SetUnitFlag(&unitFlag_);
 }
 
 RaceAlgImpl::~RaceAlgImpl()
@@ -40,9 +41,12 @@ void RaceAlgImpl::Do(const SanEvent& event)
     // 阶段一 所有事件推入PIPE_S(标量流水)待执行
     if (event.type != EventType::SANITIZER_CONTROL_EVENT ||
         event.eventInfo.sanitizerControlInfo.type != SanitizerControlType::KERNEL_FINISH) {
+        unitFlag_.CollectMatmul(event);
         CacheMstxCrossSet(event);
         auto blockIndex = GetEventBlockIndex(event, kernelType_, deviceType_, RaceCheckType::SINGLE_BLOCK_CHECK);
-        eventContainer_.Push(event, PipeType::PIPE_S, blockIndex);
+        if (!unitFlag_.QueueReset(event, eventContainer_, blockIndex)) {
+            eventContainer_.Push(event, PipeType::PIPE_S, blockIndex);
+        }
         return;
     }
 
@@ -90,25 +94,67 @@ ReturnType RaceAlgImpl::ProcessEvent(const SanEvent& event)
         return ReturnType::PROCESS_OK;
     }
 
+    uint32_t curPipeIndex = eventContainer_.GetQueIndex();
+    const auto result = unitFlag_.Replay(event, &dependencies_[curPipeIndex]);
+    // PROCESS_PARTIAL 已经完成了部分块，必须先发布这些块携带的依赖，再等待同一事件继续回放。
+    if (result == ReturnType::PROCESS_STALLED) {
+        return result;
+    }
+    MergeCompleted(curPipeIndex);
+    if (result != ReturnType::PROCESS_OK) {
+        return result;
+    }
+    ReturnType processResult = ReturnType::PROCESS_OK;
     switch (event.type) {
         case EventType::SYNC_EVENT:
-            return ProcessSyncEvent(event);
+            processResult = ProcessSyncEvent(event);
+            break;
         case EventType::MEM_EVENT:
-            return ProcessMemEvent(event);
+            processResult = ProcessMemEvent(event);
+            break;
         case EventType::TIME_EVENT:
-            return ProcessTimeEvent(event);
+            processResult = ProcessTimeEvent(event);
+            break;
         case EventType::CROSS_CORE_SYNC_EVENT:
-            return ProcessBlockSyncEvent(event, RaceCheckType::SINGLE_BLOCK_CHECK);
+            processResult = ProcessBlockSyncEvent(event, RaceCheckType::SINGLE_BLOCK_CHECK);
+            break;
         case EventType::MSTX_CROSS_SYNC_EVENT:
-            return ProcessMstxCrossSyncEvent(event);
+            processResult = ProcessMstxCrossSyncEvent(event);
+            break;
         case EventType::BUF_SYNC_EVENT:
-            return ProcessGetRlsBufSyncEvent(event, RaceCheckType::SINGLE_BLOCK_CHECK);
+            processResult = ProcessGetRlsBufSyncEvent(event, RaceCheckType::SINGLE_BLOCK_CHECK);
+            break;
         case EventType::DYNAMIC_MEM_EVENT:
-            return ProcessDynamicMemEvent(event);
+            processResult = ProcessDynamicMemEvent(event);
+            break;
         default:
             break;
     }
-    return ReturnType::PROCESS_OK;
+    if (processResult == ReturnType::PROCESS_OK && IsWaitEvent(event)) {
+        CaptureWaited(curPipeIndex);
+    }
+    return processResult;
+}
+
+void RaceAlgImpl::MergeCompleted(uint32_t pipe)
+{
+    auto it = dependencies_.find(pipe);
+    if (it != dependencies_.end()) {
+        VectorClock::UpdateVectorTime(it->second.completed, vc_[pipe]);
+    }
+}
+
+void RaceAlgImpl::CaptureWaited(uint32_t pipe)
+{
+    auto &waited = dependencies_[pipe].waited;
+    if (!waited) {
+        waited = std::make_shared<VectorTime>(vc_[pipe]);
+    } else if (!waited.unique()) {
+        waited = std::make_shared<VectorTime>(*waited);
+        *waited = vc_[pipe];
+    } else {
+        *waited = vc_[pipe];
+    }
 }
 
 ReturnType RaceAlgImpl::ProcessMemEvent(const SanEvent& event)
@@ -164,6 +210,24 @@ ReturnType RaceAlgImpl::ProcessSyncEvent(const SanEvent& event)
     }
 
     return ReturnType::PROCESS_OK;
+}
+
+bool RaceAlgImpl::IsWaitEvent(const SanEvent &event)
+{
+    if (event.type == EventType::SYNC_EVENT) {
+        return event.eventInfo.syncInfo.opType == SyncType::WAIT_FLAG;
+    }
+    if (event.type == EventType::CROSS_CORE_SYNC_EVENT) {
+        return event.eventInfo.fftsSyncInfo.opType == SyncType::WAIT_FLAG_DEV ||
+            event.eventInfo.fftsSyncInfo.opType == SyncType::WAIT_INTRA_BLOCK;
+    }
+    if (event.type == EventType::MSTX_CROSS_SYNC_EVENT) {
+        return event.eventInfo.mstxCrossInfo.opType == SyncType::MSTX_WAIT_CROSS;
+    }
+    if (event.type == EventType::BUF_SYNC_EVENT) {
+        return event.eventInfo.bufSyncInfo.opType == SyncType::GET_BUF;
+    }
+    return false;
 }
 
 ReturnType RaceAlgImpl::ProcessTimeEvent(const SanEvent& event)

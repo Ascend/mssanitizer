@@ -15,6 +15,7 @@
  * ------------------------------------------------------------------------- */
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <any>
 #include <atomic>
 #include <mutex>
@@ -27,6 +28,7 @@
 #include "align_checker.h"
 #include "core/framework/file_mapping.h"
 #undef private
+#include "core/framework/record_parse.h"
 
 using namespace std;
 using namespace Sanitizer;
@@ -149,6 +151,93 @@ TEST_F(TestAlignChecker, correct_align_expect_no_error)
     Sanitizer::AlignChecker::Instance().CheckAlign(sanEvent, recordType);
     ASSERT_EQ(memOpInfo.alignSize, 1);
     ASSERT_EQ(detectInfo.size(), 0);
+}
+
+TEST_F(TestAlignChecker, unit_flag_preserves_fixpipe_and_mmad_address_alignment) {
+    SanitizerRecord record{};
+    record.version = RecordVersion::KERNEL_RECORD;
+    auto &kernel = record.payload.kernelRecord;
+    kernel.blockType = BlockType::AICUBE;
+    auto check = [&](uint64_t addr, uint16_t alignment, bool misaligned) {
+        ++kernel.serialNo;
+        vector<SanEvent> events;
+        RecordParse::Parse(record, events);
+        AlignChecker::Instance().Notify();
+        const auto access = find_if(events.begin(), events.end(), [](const SanEvent &event) {
+            return event.type == EventType::MEM_EVENT && event.eventInfo.memInfo.memType == MemType::L0C;
+        });
+        ASSERT_NE(access, events.end());
+        EXPECT_EQ(access->eventInfo.memInfo.addr, addr);
+        EXPECT_EQ(access->eventInfo.memInfo.alignSize, alignment);
+        ASSERT_EQ(detectInfo.size(), misaligned ? 1U : 0U);
+        if (misaligned) {
+            EXPECT_NE(detectInfo.front().message.find("misaligned"), string::npos);
+            EXPECT_NE(detectInfo.front().message.find("L0C"), string::npos);
+        }
+        detectInfo.clear();
+    };
+
+    kernel.recordType = RecordType::MOV_FP;
+    auto &move = kernel.payload.movFpRecord;
+    move.mSize = 1;
+    move.nSize = move.srcStride = move.dstStride = 16;
+    move.quantPreBits = 32;
+    move.unitFlag = 3;
+    move.src = 64;
+    check(move.src, 64, false);
+    move.src = 32;
+    check(move.src, 64, true);
+
+    kernel.recordType = RecordType::MATRIX_MUL_OP;
+    auto &matrix = kernel.payload.matrixMulOpRecord;
+    matrix = {};
+    matrix.dstAlignSize = matrix.dstBlockSize = 1024;
+    matrix.dstBlockNum = 1;
+    matrix.unitFlag = 3;
+    matrix.dst = 1024;
+    check(matrix.dst, 1024, false);
+    matrix.dst = 512;
+    check(matrix.dst, 1024, true);
+}
+
+TEST_F(TestAlignChecker, fixpipe_gm_destination_alignment_follows_output_layout)
+{
+    SanitizerRecord record{};
+    record.version = RecordVersion::KERNEL_RECORD;
+    auto &kernel = record.payload.kernelRecord;
+    kernel.blockType = BlockType::AICUBE;
+    kernel.recordType = RecordType::MOV_FP;
+    auto &move = kernel.payload.movFpRecord;
+    move.src = 64;
+    move.dst = 32;
+    move.mSize = 1;
+    move.nSize = 16;
+    move.srcStride = 16;
+    move.dstStride = 16;
+    move.quantPreBits = 32;
+    move.ndNum = 1;
+
+    auto checkGmAlignment = [&](uint64_t dst, bool nz2nd, bool nz2dn, bool misaligned) {
+        move.dst = dst;
+        move.enNZ2ND = nz2nd;
+        move.enNZ2DN = nz2dn;
+        ++kernel.serialNo;
+        std::vector<SanEvent> events;
+        RecordParse::Parse(record, events);
+        AlignChecker::Instance().Notify();
+        auto access = find_if(events.begin(), events.end(), [](const SanEvent &event) {
+            return event.type == EventType::MEM_EVENT && event.eventInfo.memInfo.memType == MemType::GM;
+        });
+        ASSERT_NE(access, events.end());
+        EXPECT_EQ(access->eventInfo.memInfo.alignSize, nz2nd ? 1U : 32U);
+        ASSERT_EQ(detectInfo.size(), misaligned ? 1U : 0U);
+        detectInfo.clear();
+    };
+
+    checkGmAlignment(32, false, false, false);
+    checkGmAlignment(16, false, false, true);
+    checkGmAlignment(1, true, false, false);
+    checkGmAlignment(32, false, true, false);
 }
 
 TEST_F(TestAlignChecker, misalign_expect_error)

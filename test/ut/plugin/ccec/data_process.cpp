@@ -545,25 +545,13 @@ bool IsEqual(MovBtRecord const &lhs, MovBtRecord const &rhs)
 
 bool IsEqual(MovFpRecord const &lhs, MovFpRecord const &rhs)
 {
-    return
-        (lhs.dst == rhs.dst) &&
-        (lhs.src == rhs.src) &&
-        lhs.location == rhs.location &&
-        (lhs.dstStride == rhs.dstStride) &&
-        (lhs.srcStride == rhs.srcStride) &&
-        (lhs.nSize == rhs.nSize) &&
-        (lhs.mSize == rhs.mSize) &&
-        (lhs.ndNum == rhs.ndNum) &&
-        (lhs.dstNdStride == rhs.dstNdStride) &&
-        (lhs.srcNdStride == rhs.srcNdStride) &&
-        (lhs.srcNzC0Stride == rhs.srcNzC0Stride) &&
-        (lhs.quantPreBits == rhs.quantPreBits) &&
-        (lhs.enUnitFlag == rhs.enUnitFlag) &&
-        (lhs.int8ChannelMerge == rhs.int8ChannelMerge) &&
-        (lhs.int4ChannelMerge == rhs.int4ChannelMerge) &&
-        (lhs.channelSplit == rhs.channelSplit) &&
-        (lhs.enNZ2ND == rhs.enNZ2ND) &&
-        (lhs.enNZ2DN == rhs.enNZ2DN);
+    return (lhs.dst == rhs.dst) && (lhs.src == rhs.src) && lhs.location == rhs.location &&
+        (lhs.dstStride == rhs.dstStride) && (lhs.srcStride == rhs.srcStride) && (lhs.nSize == rhs.nSize) &&
+        (lhs.mSize == rhs.mSize) && (lhs.ndNum == rhs.ndNum) && (lhs.dstNdStride == rhs.dstNdStride) &&
+        (lhs.srcNdStride == rhs.srcNdStride) && (lhs.srcNzC0Stride == rhs.srcNzC0Stride) &&
+        (lhs.quantPreBits == rhs.quantPreBits) && (lhs.unitFlag == rhs.unitFlag) &&
+        (lhs.int8ChannelMerge == rhs.int8ChannelMerge) && (lhs.int4ChannelMerge == rhs.int4ChannelMerge) &&
+        (lhs.channelSplit == rhs.channelSplit) && (lhs.enNZ2ND == rhs.enNZ2ND) && (lhs.enNZ2DN == rhs.enNZ2DN);
 }
 
 bool IsEqual(VecDupRecord const &lhs, VecDupRecord const &rhs, uint8_t bitsSize)

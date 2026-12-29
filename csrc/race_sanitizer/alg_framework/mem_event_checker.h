@@ -30,6 +30,7 @@
 #include "core/framework/pipeline_replayer.h"
 
 namespace Sanitizer {
+class L0cUnitFlag;
 
 inline RaceDispInfo FillRaceDispInfo(bool isMissDcci, const MemEvent &event1, const MemEvent &event2,
     uint64_t event1DynamicErrIdx, uint64_t event2DynamicErrIdx) {
@@ -47,8 +48,8 @@ inline uint32_t GetPipeIdxByMemEvent(const MemEvent &event, KernelType kernelTyp
     return (blockIdx * static_cast<uint16_t>(PipeType::SIZE)) + static_cast<uint16_t>(event.pipe);
 }
 
-inline uint32_t GetExpandPipeIdx(MemEvent const &event, uint32_t blockNum, DeviceType deviceType = DeviceType::INVALID)
-{
+inline uint32_t GetExpandPipeIdx(
+    MemEvent const &event, uint32_t blockNum, DeviceType deviceType = DeviceType::INVALID) {
     uint32_t blockIdx = GetEventExpandBlockIndexByLoc(event.loc, deviceType);
     return event.loc.deviceIdx * blockNum * static_cast<uint32_t>(PipeType::SIZE) +
         blockIdx * static_cast<uint32_t>(PipeType::SIZE) + static_cast<uint32_t>(event.pipe);
@@ -83,6 +84,7 @@ public:
     void ReserveEvents(std::size_t count) { events_.reserve(count); }
     void Init(KernelType kernelType, DeviceType deviceType, RaceCheckType checkType);
     void Init(uint32_t blockNum, DeviceType deviceType = DeviceType::INVALID);
+    void SetUnitFlag(const L0cUnitFlag *unitFlag) { unitFlag_ = unitFlag; }
     void SetVecSubBlockDim(uint8_t vecSubBlockDim) { vecSubBlockDim_ = vecSubBlockDim; }
     std::shared_ptr<std::vector<RaceDispInfo>> GetResult() const;
     // 测试接口
@@ -90,6 +92,7 @@ public:
     std::vector<MemEvent> events_;
 private:
     uint32_t raceCnt_ = 0U;
+    const L0cUnitFlag *unitFlag_ = nullptr;
     uint32_t blockNum_{};
     KernelType kernelType_{};
     DeviceType deviceType_{};

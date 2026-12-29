@@ -31,8 +31,8 @@ void EventContainer::Init(uint32_t blockNum, uint32_t deviceNum)
     pipeIndex_ = 0U;
     blockIndex_ = 0U;
     deviceIndex_ = 0U;
-    blockPopCount_ = 0U;
-    devicePopCount_ = 0U;
+    blockProgressCount_ = 0U;
+    deviceProgressCount_ = 0U;
     isBlockStuck_ = false;
     isDeviceStuck_ = false;
     stuckDeviceNum_ = 0U;
@@ -84,10 +84,21 @@ const SanEvent &EventContainer::Front() const
     return ques_[FlattenPipeIdx(pipeIndex_, blockIndex_, deviceIndex_)].Front();
 }
 
-void EventContainer::Pop()
-{
-    ++blockPopCount_;
-    ++devicePopCount_;
+// 同一分形的两个 L0C 块，均用模式 3。MMAD 等 0 写完置 1，Fixpipe 等 1 读完置 0。
+// 回放顺序       块 0 标志    块 1 标志    队首事件              两个计数器
+// MMAD           0 -> 1       1 (等待)     部分完成，保留队首    各 +1
+//   (块 0 已可读，切换到 FIX)
+// Fixpipe        1 -> 0       1 -> 0       两块读完，出队        各 +1
+//   (块 1 已可写，切回 M 重试)
+// MMAD           0 (跳过)     0 -> 1       两块写完，出队        各 +1
+// 部分完成也能解除其他流水的等待。若整轮只统计出队次数，可能误判死锁。
+void EventContainer::UpdateProgressCount() {
+    ++blockProgressCount_;
+    ++deviceProgressCount_;
+}
+
+void EventContainer::Pop() {
+    UpdateProgressCount();
     ques_[FlattenPipeIdx(pipeIndex_, blockIndex_, deviceIndex_)].Pop();
 }
 
@@ -160,6 +171,18 @@ bool EventContainer::IsAllDeviceStuck() const
     return stuckDeviceNum_ == deviceNum_;
 }
 
+const SanEventQueue *EventContainer::GetStuckQueue() const
+{
+    if (IsAllDeviceStuck()) {
+        for (const auto &queue : ques_) {
+            if (!queue.Empty()) {
+                return &queue;
+            }
+        }
+    }
+    return nullptr;
+}
+
 void EventContainer::PrintStuckSerialNo() const
 {
     for (size_t i = 0; i < ques_.size(); i++) {
@@ -187,8 +210,8 @@ void EventContainer::SwitchToNextDevice()
     deviceIndex_ = (deviceIndex_ + 1U) % deviceNum_;
     blockIndex_ = 0U;
     pipeIndex_ = 0U;
-    blockPopCount_ = 0U;
-    devicePopCount_ = 0U;
+    blockProgressCount_ = 0U;
+    deviceProgressCount_ = 0U;
     isBlockStuck_ = false;
     isDeviceStuck_ = false;
 }
@@ -197,16 +220,16 @@ void EventContainer::SwitchToNextBlock()
 {
     blockIndex_ = (blockIndex_ + 1U) % maxBlockNum_;
     pipeIndex_ = 0U;
-    blockPopCount_ = 0U;
+    blockProgressCount_ = 0U;
     isBlockStuck_ = false;
     // 遍历完一轮 block 后，检查当前 device 是否阻塞
     if (blockIndex_ == 0U) {
-        isDeviceStuck_ = devicePopCount_ == 0U;
+        isDeviceStuck_ = deviceProgressCount_ == 0U;
         // 当前 device 有处理过事件认为未阻塞，阻塞 device 数量重新计数
         if (!isDeviceStuck_) {
             stuckDeviceNum_ = 0;
         }
-        devicePopCount_ = 0U;
+        deviceProgressCount_ = 0U;
     }
 }
 
@@ -215,8 +238,8 @@ void EventContainer::SwitchToNextPipe()
     pipeIndex_ = (pipeIndex_ + 1U) % static_cast<uint32_t>(PipeType::SIZE);
     // 遍历完一轮 pipe 后，检查当前 block 是否阻塞
     if (pipeIndex_ == static_cast<uint32_t>(PipeType::PIPE_S)) {
-        isBlockStuck_ = blockPopCount_ == 0U;
-        blockPopCount_ = 0U;
+        isBlockStuck_ = blockProgressCount_ == 0U;
+        blockProgressCount_ = 0U;
     }
 }
 

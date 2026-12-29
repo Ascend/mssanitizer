@@ -16,6 +16,7 @@
 
 
 #include "mem_event_checker.h"
+#include "core/framework/l0c_unit_flag.h"
 
 #include <array>
 #include <limits>
@@ -26,7 +27,7 @@
 #include "core/framework/event_def.h"
 #include "core/framework/kernel_manager.h"
 #include "core/framework/record_defs.h"
-#include "mem_series.h"
+#include "core/framework/mem_series.h"
 #include "core/framework/utility/log.h"
 #include "core/framework/vector_clock.h"
 
@@ -35,8 +36,10 @@ namespace {
 using namespace Sanitizer;
 
 /// 双指针判断地址是否存在交叉
-bool IsMemoryOverlap(const MemOpInfo &op1, const MemOpInfo &op2)
+bool IsMemoryOverlap(const MemEvent &first, const MemEvent &second, const L0cUnitFlag *unitFlag)
 {
+    const auto &op1 = first.memInfo;
+    const auto &op2 = second.memInfo;
     if (op1.memType != op2.memType) {
         return false;
     }
@@ -50,7 +53,12 @@ bool IsMemoryOverlap(const MemOpInfo &op1, const MemOpInfo &op2)
         return false;
     }
     do {
-        if (interval1.start < interval2.end && interval2.start < interval1.end) {
+        const auto start = std::max(interval1.start, interval2.start);
+        const auto end = std::min(interval1.end, interval2.end);
+        // start < end 表示两次访存在 [start, end) 访问了相同的字节。
+        // Orders 返回 true 表示 UnitFlag 保证了这些字节上的访问顺序，继续检查下一段。
+        // 有重叠但缺少这项顺序保证时，返回 true，交给后续竞争判断。
+        if (start < end && (unitFlag == nullptr || !unitFlag->Orders(first, second, {start, end}))) {
             return true;
         }
         if (interval1.end < interval2.end) {
@@ -175,19 +183,6 @@ bool IsMemoryOverlap(const MemOpInfo &op1, const DynamicOpInfo &op2, MemEventChe
     return false;
 }
 
-// 业务侧规则：(m/16)*(n/16) < 10 时在相邻 mmad 间插 asc_sync_pipe(PIPE_M)，>= 10 时不插
-constexpr uint32_t MMAD_FRACTAL_SIZE = 16U;
-constexpr uint32_t MMAD_K_ACCUM_MIN_FRACTAL_NUM = 10U;
-
-bool IsLargeMatmulAccess(const MemEvent &event)
-{
-    const MemOpInfo &op = event.memInfo;
-    if (op.instrClass != InstrClass::CUBE_MATMUL) {
-        return false;
-    }
-    return (op.matrixM / MMAD_FRACTAL_SIZE) * (op.matrixN / MMAD_FRACTAL_SIZE) >= MMAD_K_ACCUM_MIN_FRACTAL_NUM;
-}
-
 // 大规模矩阵乘沿 K 轴累加时，相邻两次 mmad 对同一 L0C 的写-读顺序由硬件保证，业务侧不插同步，不算竞争
 bool IsMatmulAccumOrderedByHardware(const MemEvent &event1, const MemEvent &event2)
 {
@@ -197,7 +192,7 @@ bool IsMatmulAccumOrderedByHardware(const MemEvent &event1, const MemEvent &even
     if (diff != 1U) {
         return false;
     }
-    return IsLargeMatmulAccess(event1) && IsLargeMatmulAccess(event2);
+    return IsLargeMatmulAccess(event1.memInfo) && IsLargeMatmulAccess(event2.memInfo);
 }
 
 }
@@ -215,8 +210,7 @@ void MemEventChecker::Init(KernelType kernelType, DeviceType deviceType, RaceChe
     result_ = std::make_shared<std::vector<RaceDispInfo>>();
 }
 
-void MemEventChecker::Init(uint32_t blockNum, DeviceType deviceType)
-{
+void MemEventChecker::Init(uint32_t blockNum, DeviceType deviceType) {
     blockNum_ = blockNum;
     deviceType_ = deviceType;
     this->checkType_ = RaceCheckType::CROSS_NPU_CHECK;
@@ -482,9 +476,8 @@ bool MemEventChecker::IsCrossNpuRaceEvent(EventIdxInfo &idxInfo1, EventIdxInfo &
         return false;
     }
 
-    if (!VectorClock::IsNotHappensBefore(event1.vt, event2.vt,
-                                         GetExpandPipeIdx(event1, blockNum_, deviceType_),
-                                         GetExpandPipeIdx(event2, blockNum_, deviceType_))) {
+    if (!VectorClock::IsNotHappensBefore(event1.vt, event2.vt, GetExpandPipeIdx(event1, blockNum_, deviceType_),
+            GetExpandPipeIdx(event2, blockNum_, deviceType_))) {
         return false;
     }
 
@@ -1111,12 +1104,12 @@ bool MemEventChecker::IsMemSpaceOverlap(const MemEvent &op1, const MemEvent &op2
     EventIdxInfo &idxInfo1, EventIdxInfo &idxInfo2) const
 {
     if (!op1.isDynamic && !op2.isDynamic) {
-        if ((IsAscend95(deviceType_) || IsAscend96(deviceType_)) &&
-            op1.memInfo.memType == MemType::UB && op2.memInfo.memType == MemType::UB &&
-            op1.memInfo.hasDstCoreId && op2.memInfo.hasDstCoreId && op1.memInfo.dstCoreId != op2.memInfo.dstCoreId) {
+        if ((IsAscend95(deviceType_) || IsAscend96(deviceType_)) && op1.memInfo.memType == MemType::UB &&
+            op2.memInfo.memType == MemType::UB && op1.memInfo.hasDstCoreId && op2.memInfo.hasDstCoreId &&
+            op1.memInfo.dstCoreId != op2.memInfo.dstCoreId) {
             return false;
         }
-        return IsMemoryOverlap(op1.memInfo, op2.memInfo);
+        return IsMemoryOverlap(op1, op2, op1.memInfo.memType == MemType::L0C ? unitFlag_ : nullptr);
     } else if (!op1.isDynamic && op2.isDynamic) {
         return IsMemoryOverlap(op1.memInfo, op2.dynamicMemInfo, idxInfo2);
     } else if (op1.isDynamic && !op2.isDynamic) {

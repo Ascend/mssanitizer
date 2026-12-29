@@ -311,7 +311,7 @@ TEST(RecordFormat, format_mov_fp_record_expect_correct_result)
         .srcNdStride = 888,
         .srcNzC0Stride = 789,
         .quantPreBits = 999,
-        .enUnitFlag = 0,
+        .unitFlag = 0,
         .int8ChannelMerge = 0,
         .int4ChannelMerge = 0,
         .channelSplit = 0,
@@ -1071,28 +1071,28 @@ TEST(RecordFormat, format_load_smask_record_expect_correct_result)
 TEST(RecordFormat, format_matrix_mul_op_record_expect_correct_result)
 {
     MarixMulOpRecord record = {
-            .dst = 0x5F5F,
-            .src0 = 0x6f,
-            .src1 = 0x7f,
-            .m = 10,
-            .k = 13,
-            .n = 14,
-            .location = {12, 34, 0, 111},
-            .src0RepeatStride = 2,
-            .dstBlockSize = 16,
-            .src0BlockSize = 32,
-            .src1BlockSize = 32,
-            .src0Repeat = 5,
-            .dstBlockNum = 6,
-            .src0BlockNum = 7,
-            .src1BlockNum = 8,
-            .dstAlignSize = 64,
-            .src0AlignSize = 32,
-            .src1AlignSize = 16,
-            .cmatrixSource = true,
-            .cmatrixInitVal = false,
-            .enUnitFlag = true,
-        };
+        .dst = 0x5F5F,
+        .src0 = 0x6f,
+        .src1 = 0x7f,
+        .m = 10,
+        .k = 13,
+        .n = 14,
+        .location = {12, 34, 0, 111},
+        .src0RepeatStride = 2,
+        .dstBlockSize = 16,
+        .src0BlockSize = 32,
+        .src1BlockSize = 32,
+        .src0Repeat = 5,
+        .dstBlockNum = 6,
+        .src0BlockNum = 7,
+        .src1BlockNum = 8,
+        .dstAlignSize = 64,
+        .src0AlignSize = 32,
+        .src1AlignSize = 16,
+        .cmatrixSource = true,
+        .cmatrixInitVal = false,
+        .unitFlag = UNIT_FLAG_WAIT,
+    };
     std::stringstream ss;
     ss << record;
 
@@ -1105,7 +1105,7 @@ TEST(RecordFormat, format_matrix_mul_op_record_expect_correct_result)
     ASSERT_NE(marixMulOpFormat.find("k:13"), std::string::npos);
     ASSERT_NE(marixMulOpFormat.find("n:14"), std::string::npos);
     ASSERT_NE(marixMulOpFormat.find("111"), std::string::npos);
-    ASSERT_NE(marixMulOpFormat.find("bias:(initval:0;source:1;uintflag:1)"), std::string::npos);
+    ASSERT_NE(marixMulOpFormat.find("bias:(initval:0;source:1;uintflag:2)"), std::string::npos);
 }
 
 inline VecRegPropCoordOpRecord GetVecRegPropCoordOpRecord()
