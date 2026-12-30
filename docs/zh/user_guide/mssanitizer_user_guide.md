@@ -801,3 +801,4 @@ error  info   warn
 8. 工具尚无法感知Ascend 950PR&950DT系列产品在SIMD VF函数内的向量计算指令对UB的读写行为，因此Ascend 950PR&950DT系列产品未初始化检测暂不支持UB空间。
 9. 当算子使用`asc_atomic_inc`、`asc_atomic_dec`、`WaitPreBlockCalc`、`GroupBarrier::Wait`接口时，由于这些接口内部采用软同步机制，竞争检测结果会提示存在读写竞争。该提示属于良性告警，对算子实际运行结果无影响。
 10. 当算子插桩生成的文件映射信息超过1GB时，工具将不加载该映射，检测报告中的源码文件名将显示为`<unknown>`。
+11. SIMT场景下，编译时添加`--cce-disable-vf-stack-reserved-ubuf`编译参数会导致插桩失败。该现象为编译器预期行为，会导致msSanitizer检测功能受限，检测场景下请避免同时添加该编译参数。

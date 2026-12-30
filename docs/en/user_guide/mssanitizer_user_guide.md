@@ -800,3 +800,4 @@ error  info   warn
 9. The tool does not support exception check for operators launched by configuring CCUs through aclnn for now.
 10. The tool does not support identifying the shared memory provided by HCCL for now.
 11. When an operator uses the `asc_atomic_inc`, `asc_atomic_dec`, `WaitPreBlockCalc`, and `GroupBarrier::Wait` APIs, race check reports read/write races because these APIs use a software synchronization mechanism internally. This message is a benign alarm and does not affect the actual running result of the operator.
+12. In SIMT scenarios, adding the `--cce-disable-vf-stack-reserved-ubuf` compilation option during compilation causes instrumentation to fail. This is expected compiler behavior and limits the detection capabilities of msSanitizer. Avoid adding this compilation option in detection scenarios.
